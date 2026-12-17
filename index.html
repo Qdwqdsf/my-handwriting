@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="我嘅字跡" />
   <meta name="theme-color" content="#FAF5EA" />
-  <title>我嘅字跡 — 手寫字體工房</title>
+  <title>我嘅字跡 v5.0 — Text to Handwriting</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
@@ -19,35 +19,168 @@
       <div class="brand">
         <img class="brand-icon" src="icon-192.png" alt="我嘅字跡圖示" width="40" height="40" />
         <div class="brand-text">
-          <h1 class="brand-title">我嘅字跡</h1>
-          <p class="brand-subtitle">手寫字體工房</p>
+          <div class="brand-title-row">
+            <h1 class="brand-title">我嘅字跡</h1>
+            <span class="version-pill version-pill--header">v5.0</span>
+          </div>
+          <p class="brand-subtitle">手寫筆記工作台</p>
         </div>
       </div>
 
-      <nav class="tab-bar tab-bar--top" aria-label="主導航">
-        <button type="button" class="tab-btn is-active" data-tab="grid" aria-current="page">
-          <span class="tab-icon" aria-hidden="true">字</span>
-          <span>字帖</span>
+      <div class="header-actions">
+        <button type="button" id="btn-toggle-panel" class="btn btn-secondary btn-sm header-sheet-btn" aria-expanded="false" aria-controls="tth-panel">
+          <span>Text to Handwriting</span>
         </button>
-        <button type="button" class="tab-btn" data-tab="notes">
-          <span class="tab-icon" aria-hidden="true">筆</span>
-          <span>筆記</span>
+        <button type="button" id="btn-export-png" class="btn btn-primary btn-sm">
+          <span>匯出 PNG</span>
         </button>
-        <button type="button" class="tab-btn" data-tab="settings">
-          <span class="tab-icon" aria-hidden="true">設</span>
+        <button type="button" id="btn-open-settings" class="btn btn-ghost btn-sm" aria-haspopup="dialog" aria-controls="settings-drawer">
           <span>設定</span>
         </button>
-      </nav>
+      </div>
     </header>
 
     <main class="app-main">
-      <!-- 1. 字帖 (Template Grid) -->
-      <section id="view-grid" class="view is-active" aria-labelledby="grid-heading">
+      <!-- 1. 主畫面：筆記頁 (Note Page + Text to Handwriting Panel) -->
+      <section id="view-notes" class="view is-active" aria-label="筆記頁">
+        <div class="note-shell">
+          <!-- 左邊：筆記紙張 -->
+          <div class="note-canvas-column">
+            <div class="paper-card note-paper-bar">
+              <div class="note-paper-bar-left">
+                <span id="note-active-font-badge" class="font-badge-pill">使用字型：我嘅字型 1</span>
+                <span id="note-box-count" class="note-meta-pill">0 個手寫框</span>
+              </div>
+              <div class="note-paper-bar-actions">
+                <button type="button" id="btn-restore-typed" class="btn btn-ghost btn-sm" hidden>
+                  顯示打字原文
+                </button>
+                <button type="button" id="btn-quick-edit-font" class="btn btn-secondary btn-sm">
+                  編輯字型
+                </button>
+              </div>
+            </div>
+
+            <div class="note-paper-frame">
+              <div id="note-paper-stage" class="note-paper-stage">
+                <canvas id="note-paper-bg" aria-hidden="true"></canvas>
+
+                <!-- 原本打字對照區塊 -->
+                <div id="typed-note-block" class="typed-note-block">
+                  <div class="typed-note-head">
+                    <span class="typed-note-tag">打字原文 · Typed</span>
+                    <button type="button" id="btn-delete-typed" class="typed-note-del" title="移除打字對照" aria-label="移除打字對照">×</button>
+                  </div>
+                  <label for="typed-note-textarea" class="sr-only">原本打字筆記對照</label>
+                  <textarea
+                    id="typed-note-textarea"
+                    class="typed-note-textarea"
+                    rows="5"
+                    placeholder="打字原文對照..."
+                  ></textarea>
+                </div>
+
+                <!-- 轉換後手寫文字框層 -->
+                <div id="note-boxes-layer" class="note-boxes-layer" aria-live="polite"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 右邊面板（直向/手機變可開關 Sheet） -->
+          <div id="tth-backdrop" class="sheet-backdrop" hidden></div>
+          <aside id="tth-panel" class="paper-card tth-panel" aria-label="Text to Handwriting 面板">
+            <div class="tth-header">
+              <div>
+                <h2 class="tth-title">Text to Handwriting</h2>
+                <p class="tth-subtitle">文字轉手寫</p>
+              </div>
+              <button type="button" id="btn-close-panel" class="btn btn-ghost btn-sm panel-close-btn" aria-label="關閉面板">
+                ✕
+              </button>
+            </div>
+
+            <div class="tth-body">
+              <!-- 字型選擇區 -->
+              <section class="tth-section" aria-labelledby="fonts-heading">
+                <div class="tth-section-head">
+                  <div>
+                    <h3 id="fonts-heading" class="tth-label-en">My handwriting fonts</h3>
+                    <p class="tth-label-zh">我嘅手寫字型 · Choose a font</p>
+                  </div>
+                  <button type="button" id="btn-new-font" class="btn btn-secondary btn-sm">
+                    + New font
+                  </button>
+                </div>
+
+                <div id="font-empty-state" class="font-empty-state" hidden>
+                  <p class="font-empty-title">Create a font to turn text into your own handwriting</p>
+                  <p class="font-empty-desc">建立一個手寫字型，逐格寫低你嘅筆跡，將筆記轉成親筆手寫文字。</p>
+                  <button type="button" id="btn-empty-start-font" class="btn btn-secondary btn-sm">
+                    去寫第一隻字
+                  </button>
+                </div>
+
+                <div id="font-list" class="font-list" role="radiogroup" aria-label="Choose a font"></div>
+              </section>
+
+              <!-- 文字輸入區 -->
+              <section class="tth-section" aria-labelledby="text-content-heading">
+                <div class="tth-section-head">
+                  <div>
+                    <h3 id="text-content-heading" class="tth-label-en">Text content</h3>
+                    <p class="tth-label-zh">輸入或貼上筆記內容</p>
+                  </div>
+                  <button type="button" id="btn-load-sample" class="btn btn-ghost btn-sm">
+                    載入範例
+                  </button>
+                </div>
+
+                <label for="tth-textarea" class="sr-only">Paste or type text here</label>
+                <textarea
+                  id="tth-textarea"
+                  class="notes-textarea tth-textarea"
+                  rows="3"
+                  placeholder="Paste or type text here"
+                ></textarea>
+
+                <!-- 誠實標示與缺字 -->
+                <div id="tth-honest-box" class="tth-honest-box" aria-live="polite">
+                  <p id="tth-honest-counts" class="tth-honest-counts"></p>
+                  <p id="tth-cjk-note" class="tth-cjk-note" hidden>未寫中文暫以墨跡風格模擬</p>
+                  <div id="tth-style-summary" class="tth-style-summary"></div>
+                  <div id="tth-missing-wrap" class="tth-missing-wrap" hidden>
+                    <p class="tth-missing-title">未寫字元（撳一下去寫）：</p>
+                    <div id="tth-missing-chips" class="tth-missing-chips"></div>
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            <div class="tth-footer">
+              <button type="button" id="btn-convert" class="btn btn-primary btn-block btn-convert">
+                <span>Convert to handwriting</span>
+                <small class="btn-sub-zh">轉換成手寫文字框</small>
+              </button>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- 2. 建立 / 編輯字型：字母格 (Letter Grid) -->
+      <section id="view-grid" class="view" aria-labelledby="grid-font-name" hidden>
         <div class="paper-card progress-card">
           <div class="progress-head">
-            <div>
-              <h2 id="grid-heading" class="section-title">專屬字帖進度</h2>
-              <p id="progress-text" class="progress-text">已完成 0 / 79（0%）</p>
+            <div class="grid-head-left">
+              <button type="button" id="btn-grid-back-notes" class="btn btn-ghost btn-sm">
+                ← 返回筆記頁
+              </button>
+              <div>
+                <div class="grid-title-row">
+                  <h2 id="grid-font-name" class="section-title">我嘅字型 1</h2>
+                  <button type="button" id="btn-grid-rename-font" class="btn btn-ghost btn-sm">改名</button>
+                </div>
+                <p id="progress-text" class="progress-text">已寫 0 / 79（0%）</p>
+              </div>
             </div>
             <button type="button" id="btn-continue-write" class="btn btn-primary">
               繼續書寫
@@ -63,37 +196,28 @@
             <button type="button" class="chip is-active" data-filter="all">全部</button>
             <button type="button" class="chip" data-filter="unwritten">未寫</button>
             <button type="button" class="chip" data-filter="written">已寫</button>
-            <button type="button" class="chip" data-filter="upper">大楷</button>
-            <button type="button" class="chip" data-filter="lower">細楷</button>
-            <button type="button" class="chip" data-filter="digit">數字</button>
-            <button type="button" class="chip" data-filter="punct">符號</button>
+            <button type="button" class="chip" data-filter="lower">a-z</button>
+            <button type="button" class="chip" data-filter="upper">A-Z</button>
+            <button type="button" class="chip" data-filter="digit">0-9</button>
+            <button type="button" class="chip" data-filter="punct">標點</button>
             <button type="button" class="chip" data-filter="custom">自訂</button>
           </div>
 
-          <form id="custom-char-form" class="custom-char-form" autocomplete="off">
-            <label for="custom-char-input" class="sr-only">新增自訂字元</label>
-            <input
-              id="custom-char-input"
-              type="text"
-              class="text-input custom-char-input"
-              maxlength="4"
-              placeholder="輸入自訂字元（例如：永）"
-            />
-            <button type="submit" id="btn-add-custom" class="btn btn-secondary">
-              新增自訂字
-            </button>
-          </form>
+          <button type="button" id="btn-add-languages" class="btn btn-secondary">
+            <span>+ Add languages</span>
+            <small class="btn-inline-zh">新增自訂字</small>
+          </button>
         </div>
 
-        <div id="glyph-grid" class="glyph-grid" aria-live="polite"></div>
+        <div id="glyph-grid-groups" class="glyph-grid-groups" aria-live="polite"></div>
 
         <div id="grid-empty-state" class="paper-card empty-state" hidden>
           <p class="empty-state-title">呢個分類暫時未有字元</p>
-          <p class="empty-state-desc">試吓切換其他篩選標籤，或者喺上方新增你常用嘅中文字或符號。</p>
+          <p class="empty-state-desc">試吓切換其他篩選標籤，或者按「+ Add languages」加入中文或常用符號。</p>
         </div>
       </section>
 
-      <!-- 2. 書寫 (Writing Canvas) -->
+      <!-- 3. 書寫畫板 (Writing Canvas) -->
       <section id="view-write" class="view" aria-labelledby="write-char-display" hidden>
         <div class="paper-card write-header">
           <button type="button" id="btn-write-back" class="btn btn-ghost">
@@ -101,13 +225,14 @@
           </button>
 
           <div class="write-char-meta">
-            <span id="write-char-display" class="write-char-badge">A</span>
+            <span id="write-char-display" class="write-char-badge">a</span>
             <div class="write-meta-text">
               <div class="write-meta-top">
                 <span id="write-position" class="write-position">1 / 79</span>
                 <span id="write-done-badge" class="status-pill is-empty">未寫</span>
+                <span id="write-font-pill" class="font-badge-pill">我嘅字型 1</span>
               </div>
-              <span id="write-category-label" class="write-category">大楷英文字母</span>
+              <span id="write-category-label" class="write-category">細楷英文字母</span>
             </div>
           </div>
 
@@ -171,190 +296,143 @@
           </div>
         </div>
       </section>
-
-      <!-- 3. 筆記 (Notes Page) -->
-      <section id="view-notes" class="view" aria-labelledby="notes-heading" hidden>
-        <div id="notes-status-banner" class="paper-card status-banner" aria-live="polite"></div>
-        <div id="notes-style-summary" class="paper-card style-summary-bar" aria-live="polite"></div>
-
-        <div class="notes-workspace">
-          <div class="paper-card notes-editor-card">
-            <div class="notes-editor-head">
-              <h2 id="notes-heading" class="section-title">筆記內容</h2>
-              <button type="button" id="btn-reset-sample" class="btn btn-ghost btn-sm">重設範例</button>
-            </div>
-
-            <label for="notes-textarea" class="sr-only">輸入或貼上筆記文字</label>
-            <textarea
-              id="notes-textarea"
-              class="notes-textarea"
-              rows="8"
-              placeholder="喺呢度輸入或貼上你想轉換成手寫字跡嘅筆記..."
-            ></textarea>
-
-            <div class="notes-controls">
-              <div class="slider-group">
-                <div class="slider-label-row">
-                  <label for="note-font-size">字體大小</label>
-                  <span id="note-font-size-val">28 px</span>
-                </div>
-                <input type="range" id="note-font-size" min="18" max="44" step="1" value="28" />
-              </div>
-
-              <div class="slider-group">
-                <div class="slider-label-row">
-                  <label for="note-line-height">行距</label>
-                  <span id="note-line-height-val">1.85</span>
-                </div>
-                <input type="range" id="note-line-height" min="1.4" max="2.5" step="0.05" value="1.85" />
-              </div>
-
-              <div class="control-block">
-                <span class="control-label">墨水顏色</span>
-                <div class="swatch-row" id="ink-swatches" role="radiogroup" aria-label="墨水顏色">
-                  <button type="button" class="swatch-btn" data-color="#1C2331" aria-label="墨黑" title="墨黑">
-                    <span class="swatch-dot" style="background: #1C2331;"></span>
-                    <span>黑</span>
-                  </button>
-                  <button type="button" class="swatch-btn is-active" data-color="#1B498A" aria-label="鋼筆藍" title="鋼筆藍">
-                    <span class="swatch-dot" style="background: #1B498A;"></span>
-                    <span>藍</span>
-                  </button>
-                  <button type="button" class="swatch-btn" data-color="#B4232C" aria-label="批改紅" title="批改紅">
-                    <span class="swatch-dot" style="background: #B4232C;"></span>
-                    <span>紅</span>
-                  </button>
-                </div>
-              </div>
-
-              <div class="control-block">
-                <span class="control-label">紙張款式</span>
-                <div class="segmented-row" id="paper-style-btns" role="radiogroup" aria-label="紙張款式">
-                  <button type="button" class="seg-btn is-active" data-paper="lined">橫線</button>
-                  <button type="button" class="seg-btn" data-paper="grid">方格</button>
-                  <button type="button" class="seg-btn" data-paper="blank">空白</button>
-                </div>
-              </div>
-
-              <div class="toggle-row">
-                <label class="toggle-label" for="toggle-infer-style">
-                  <span>根據字跡生成未寫字</span>
-                  <input type="checkbox" id="toggle-infer-style" checked />
-                </label>
-              </div>
-
-              <div class="toggle-row">
-                <label class="toggle-label" for="toggle-margin-line">
-                  <span>顯示紅邊線</span>
-                  <input type="checkbox" id="toggle-margin-line" checked />
-                </label>
-              </div>
-
-              <button type="button" id="btn-export-png" class="btn btn-primary btn-block">
-                下載 PNG 筆記圖片
-              </button>
-            </div>
-          </div>
-
-          <div class="paper-card notes-preview-card">
-            <div class="notes-preview-head">
-              <span class="preview-badge">手寫預覽紙張</span>
-              <span id="notes-stats-text" class="notes-stats-text"></span>
-            </div>
-            <div class="notes-paper-scroll" id="notes-paper-scroll">
-              <canvas id="notes-canvas" aria-label="手寫筆記預覽"></canvas>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- 4. 設定 (Settings) -->
-      <section id="view-settings" class="view" aria-labelledby="settings-heading" hidden>
-        <h2 id="settings-heading" class="sr-only">設定與資料管理</h2>
-
-        <div class="settings-grid">
-          <article class="paper-card settings-card">
-            <h3 class="card-title">字跡包備份與還原</h3>
-            <p class="card-desc">將你寫好嘅全部字跡同自訂字元匯出成 JSON 檔案，方便喺 iPad 或電腦之間備份同轉移。</p>
-            <div class="control-row">
-              <button type="button" id="btn-export-json" class="btn btn-primary">
-                匯出字跡包 (JSON)
-              </button>
-              <label class="btn btn-secondary file-btn" for="input-import-json">
-                匯入字跡包
-                <input type="file" id="input-import-json" accept=".json,application/json" hidden />
-              </label>
-            </div>
-          </article>
-
-          <article class="paper-card settings-card">
-            <h3 class="card-title">自訂字元管理</h3>
-            <p class="card-desc">你可以喺字帖頁新增中文或特別符號，亦可以喺度隨時跳轉書寫或刪除。</p>
-            <div id="settings-custom-list" class="settings-custom-list"></div>
-          </article>
-
-          <article class="paper-card settings-card">
-            <h3 class="card-title">儲存狀況與重置</h3>
-            <p id="settings-storage-stats" class="card-desc">已儲存 0 個字跡（約 0 KB）。所有資料均儲存在你嘅裝置本地瀏覽器內。</p>
-            <button type="button" id="btn-reset-all" class="btn btn-danger">
-              重置所有字跡
-            </button>
-          </article>
-
-          <article class="paper-card settings-card">
-            <h3 class="card-title">字跡風格分析</h3>
-            <p class="card-desc">系統會根據你已經寫好嘅字跡（滿 3 字起），分析筆畫傾斜度、粗幼、字寬比同抖動，幫未寫嘅英文／數字／符號以向量筆劃即時生成手寫字（未寫中文則以墨跡質感模擬）；寫越多字會越貼近你嘅手勢。</p>
-            <div id="settings-style-profile" class="style-profile-box"></div>
-          </article>
-
-          <article class="paper-card settings-card">
-            <h3 class="card-title">iPad 加至主畫面指南</h3>
-            <ol class="guide-list">
-              <li>喺 iPad 使用 <strong>Safari</strong> 開啟「我嘅字跡」。</li>
-              <li>點擊頂部網址列旁邊嘅「分享」圖示（方格加向上箭嘴）。</li>
-              <li>向下拉選擇「<strong>加入主畫面</strong>」，再按「新增」。</li>
-              <li>之後可由主畫面以全螢幕離線開啟，配合 Apple Pencil 書寫更流暢。</li>
-            </ol>
-          </article>
-
-          <article class="paper-card settings-card settings-card--full">
-            <div class="about-head">
-              <h3 class="card-title">關於「我嘅字跡」</h3>
-              <span class="version-pill">版本 v4.0</span>
-            </div>
-            <p class="card-desc">
-              <strong>誠實說明：</strong>你寫低嘅筆劃只會喺呢個應用程式入面即時合成並渲染成筆記圖片（PNG），並唔會安裝成 iPadOS／系統層級嘅字體檔案（OTF/TTF），亦唔會取代其他 App 入面嘅系統鍵盤字體。未寫嘅英文字母、數字同符號會根據你嘅筆跡參數以單筆劃路徑生成，寫多啲字會越嚟越似你。
-            </p>
-          </article>
-        </div>
-      </section>
     </main>
 
     <footer class="app-footer">
-      <span class="app-footer-version">我嘅字跡 v4.0</span> · 所有字跡儲存在本地裝置
+      <span class="app-footer-version">我嘅字跡 v5.0</span> · 所有字跡儲存在本地裝置
     </footer>
-
-    <nav class="tab-bar tab-bar--bottom" aria-label="底部導航">
-      <button type="button" class="tab-btn is-active" data-tab="grid" aria-current="page">
-        <span class="tab-icon" aria-hidden="true">字</span>
-        <span>字帖</span>
-      </button>
-      <button type="button" class="tab-btn" data-tab="notes">
-        <span class="tab-icon" aria-hidden="true">筆</span>
-        <span>筆記</span>
-      </button>
-      <button type="button" class="tab-btn" data-tab="settings">
-        <span class="tab-icon" aria-hidden="true">設</span>
-        <span>設定</span>
-      </button>
-    </nav>
   </div>
+
+  <!-- Settings Slide-Over Drawer -->
+  <div id="settings-backdrop" class="drawer-backdrop" hidden></div>
+  <aside id="settings-drawer" class="settings-drawer" role="dialog" aria-modal="true" aria-labelledby="settings-heading" hidden>
+    <div class="settings-drawer-head">
+      <div class="about-head">
+        <h2 id="settings-heading" class="section-title">設定與資料管理</h2>
+        <span class="version-pill">版本 v5.0</span>
+      </div>
+      <button type="button" id="btn-close-settings" class="btn btn-ghost btn-sm" aria-label="關閉設定">✕</button>
+    </div>
+
+    <div class="settings-drawer-body">
+      <article class="settings-block">
+        <h3 class="card-title">墨水與紙張樣式</h3>
+
+        <div class="control-block">
+          <span class="control-label">墨水顏色</span>
+          <div class="swatch-row" id="ink-swatches" role="radiogroup" aria-label="墨水顏色">
+            <button type="button" class="swatch-btn" data-color="#1C2331" aria-label="墨黑">
+              <span class="swatch-dot" style="background: #1C2331;"></span>
+              <span>黑</span>
+            </button>
+            <button type="button" class="swatch-btn is-active" data-color="#1B498A" aria-label="鋼筆藍">
+              <span class="swatch-dot" style="background: #1B498A;"></span>
+              <span>藍</span>
+            </button>
+            <button type="button" class="swatch-btn" data-color="#B4232C" aria-label="批改紅">
+              <span class="swatch-dot" style="background: #B4232C;"></span>
+              <span>紅</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="control-block">
+          <span class="control-label">紙張款式</span>
+          <div class="segmented-row" id="paper-style-btns" role="radiogroup" aria-label="紙張款式">
+            <button type="button" class="seg-btn is-active" data-paper="lined">橫線</button>
+            <button type="button" class="seg-btn" data-paper="grid">方格</button>
+            <button type="button" class="seg-btn" data-paper="blank">空白</button>
+          </div>
+        </div>
+
+        <div class="slider-group">
+          <div class="slider-label-row">
+            <label for="note-font-size">預設手寫大小</label>
+            <span id="note-font-size-val">28 px</span>
+          </div>
+          <input type="range" id="note-font-size" min="18" max="44" step="1" value="28" />
+        </div>
+
+        <div class="slider-group">
+          <div class="slider-label-row">
+            <label for="note-line-height">行距</label>
+            <span id="note-line-height-val">1.85</span>
+          </div>
+          <input type="range" id="note-line-height" min="1.4" max="2.5" step="0.05" value="1.85" />
+        </div>
+
+        <div class="toggle-row">
+          <label class="toggle-label" for="toggle-margin-line">
+            <span>顯示紅邊線</span>
+            <input type="checkbox" id="toggle-margin-line" checked />
+          </label>
+        </div>
+
+        <div class="toggle-row">
+          <label class="toggle-label" for="toggle-infer-style">
+            <span>根據字跡生成未寫字</span>
+            <input type="checkbox" id="toggle-infer-style" checked />
+          </label>
+        </div>
+
+        <div class="toggle-row">
+          <label class="toggle-label" for="settings-toggle-pen-only">
+            <span>只用 Apple Pencil 書寫</span>
+            <input type="checkbox" id="settings-toggle-pen-only" />
+          </label>
+        </div>
+      </article>
+
+      <article class="settings-block">
+        <h3 class="card-title">字跡風格分析</h3>
+        <p class="card-desc">系統根據目前字型嘅已寫字跡（滿 3 字起），分析斜度、粗幼、字寬同抖動，幫未寫英文/數字/標點以單筆劃生成（未寫中文暫以墨跡風格模擬）。</p>
+        <div id="settings-style-profile" class="style-profile-box"></div>
+      </article>
+
+      <article class="settings-block">
+        <h3 class="card-title">字跡包備份與還原 (JSON)</h3>
+        <p class="card-desc">支援匯出/匯入多字型 v5.0 格式，同時相容舊版 v1–v4 JSON 備份。</p>
+        <div class="control-row">
+          <button type="button" id="btn-export-json" class="btn btn-primary">
+            匯出字跡包
+          </button>
+          <label class="btn btn-secondary file-btn" for="input-import-json">
+            匯入字跡包
+            <input type="file" id="input-import-json" accept=".json,application/json" hidden />
+          </label>
+        </div>
+      </article>
+
+      <article class="settings-block">
+        <h3 class="card-title">儲存狀況與重置</h3>
+        <p id="settings-storage-stats" class="card-desc">所有資料均儲存在你嘅裝置本地瀏覽器內。</p>
+        <button type="button" id="btn-reset-all" class="btn btn-danger">
+          重置所有資料
+        </button>
+      </article>
+
+      <article class="settings-block">
+        <h3 class="card-title">關於「我嘅字跡」v5.0</h3>
+        <p class="card-desc">
+          <strong>誠實說明：</strong>所有筆劃只會喺本應用內渲染成筆記及匯出 2x PNG 圖片，唔會安裝成系統級字體（OTF/TTF）。寫多啲親筆字跡，轉換出嚟嘅筆記會越似你。
+        </p>
+        <ol class="guide-list">
+          <li>喺 iPad 用 <strong>Safari</strong> 開啟並點擊「分享」→「加入主畫面」。</li>
+          <li>支援完全離線使用與 Apple Pencil 防手掌誤觸。</li>
+        </ol>
+      </article>
+    </div>
+  </aside>
 
   <!-- Modal Dialog -->
   <div id="app-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-title" hidden>
     <div class="modal-card">
       <h3 id="modal-title" class="modal-title"></h3>
       <p id="modal-message" class="modal-message"></p>
+      <div id="modal-input-wrap" class="modal-input-wrap" hidden>
+        <label for="modal-input" class="sr-only">輸入內容</label>
+        <input id="modal-input" type="text" class="text-input modal-input" autocomplete="off" />
+      </div>
       <div id="modal-actions" class="modal-actions"></div>
     </div>
   </div>
