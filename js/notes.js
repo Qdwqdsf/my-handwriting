@@ -16,6 +16,7 @@
   let textarea = null;
   let canvas = null;
   let bannerEl = null;
+  let styleSummaryEl = null;
   let statsEl = null;
 
   let fontSlider = null;
@@ -23,11 +24,15 @@
   let lineSlider = null;
   let lineValEl = null;
   let marginCheckbox = null;
+  let inferCheckbox = null;
 
   let lastRenderInfo = {
     totalChars: 0,
     writtenCount: 0,
+    inferredCount: 0,
     missingChars: [],
+    inferActive: false,
+    profile: null,
     lineCount: 0
   };
 
@@ -36,6 +41,7 @@
     textarea = document.getElementById('notes-textarea');
     canvas = document.getElementById('notes-canvas');
     bannerEl = document.getElementById('notes-status-banner');
+    styleSummaryEl = document.getElementById('notes-style-summary');
     statsEl = document.getElementById('notes-stats-text');
 
     fontSlider = document.getElementById('note-font-size');
@@ -43,6 +49,7 @@
     lineSlider = document.getElementById('note-line-height');
     lineValEl = document.getElementById('note-line-height-val');
     marginCheckbox = document.getElementById('toggle-margin-line');
+    inferCheckbox = document.getElementById('toggle-infer-style');
 
     textarea.value = SAMPLE_NOTES;
     syncControlsFromSettings();
@@ -94,6 +101,14 @@
       render();
     });
 
+    if (inferCheckbox) {
+      inferCheckbox.addEventListener('change', () => {
+        appCtx.state.settings.inferStyle = inferCheckbox.checked;
+        Store.saveState(appCtx.state);
+        render();
+      });
+    }
+
     document.getElementById('btn-export-png').addEventListener('click', () => {
       exportPNG();
     });
@@ -112,6 +127,9 @@
     lineSlider.value = String(s.lineHeight);
     lineValEl.textContent = Number(s.lineHeight).toFixed(2);
     marginCheckbox.checked = Boolean(s.showMargin);
+    if (inferCheckbox) {
+      inferCheckbox.checked = Boolean(s.inferStyle);
+    }
 
     document.querySelectorAll('#ink-swatches .swatch-btn').forEach((btn) => {
       btn.classList.toggle('is-active', btn.dataset.color === s.inkColor);
@@ -140,7 +158,25 @@
     );
   }
 
-  function getCharAdvance(ch, fontSize, glyphs, measureCtx) {
+  function getUnwrittenFontSpec(ch, fontSize, profile, inferActive) {
+    const cjk = isCJK(ch);
+    const drawFontSize = cjk ? Math.round(fontSize * 0.96) : Math.round(fontSize * 1.18);
+    const fontStack = cjk
+      ? '"Kaiti TC", "STKaiti", "BiauKai", "DFKai-SB", "Noto Serif TC", "Noto Sans TC", cursive'
+      : '"Caveat", "Bradley Hand", "Segoe Print", "Noto Sans TC", cursive';
+    let weight = 500;
+    if (inferActive && profile) {
+      if (profile.thicknessFactor >= 1.2) weight = 600;
+      else if (profile.thicknessFactor <= 0.82) weight = 400;
+    }
+    return {
+      cjk,
+      drawFontSize,
+      font: `${weight} ${drawFontSize}px ${fontStack}`
+    };
+  }
+
+  function getCharAdvance(ch, fontSize, glyphs, measureCtx, styleCtx) {
     if (ch === ' ') return fontSize * 0.44;
     if (ch === '\t') return fontSize * 1.1;
 
@@ -153,12 +189,24 @@
       return Math.max(fontSize * 0.20, strokeSpan * boxW + pad);
     }
 
-    measureCtx.font = `500 ${Math.round(fontSize * 1.18)}px "Caveat", "Gaegu", "Noto Sans TC", cursive`;
+    const inferActive = Boolean(styleCtx && styleCtx.inferActive);
+    const profile = styleCtx && styleCtx.profile;
+    const spec = getUnwrittenFontSpec(ch, fontSize, profile, inferActive);
+    measureCtx.font = spec.font;
     const m = measureCtx.measureText(ch);
-    return Math.max(fontSize * 0.32, m.width + fontSize * 0.03);
+    let adv = spec.cjk
+      ? Math.max(fontSize * 0.90, m.width + fontSize * 0.06)
+      : Math.max(fontSize * 0.32, m.width + fontSize * 0.03);
+
+    if (inferActive && profile) {
+      const slantRad = (profile.slantDeg * Math.PI) / 180;
+      const effectiveScaleX = spec.cjk ? Math.max(0.86, profile.scaleX) : profile.scaleX;
+      adv = adv * effectiveScaleX + Math.abs(Math.tan(slantRad)) * fontSize * 0.06;
+    }
+    return adv;
   }
 
-  function layoutParagraphs(text, maxWidth, fontSize, glyphs, measureCtx) {
+  function layoutParagraphs(text, maxWidth, fontSize, glyphs, measureCtx, styleCtx) {
     const paragraphs = text.replace(/\r\n/g, '\n').split('\n');
     const lines = [];
 
@@ -195,7 +243,7 @@
 
       for (const tok of tokens) {
         const chars = Array.from(tok);
-        const widths = chars.map((c) => getCharAdvance(c, fontSize, glyphs, measureCtx));
+        const widths = chars.map((c) => getCharAdvance(c, fontSize, glyphs, measureCtx, styleCtx));
         const tokWidth = widths.reduce((sum, w) => sum + w, 0);
 
         if (tok === ' ' || tok === '\t') {
@@ -263,9 +311,14 @@
     const bottomPad = 48;
     const usableWidth = logicalWidth - leftPad - rightPad;
 
+    const profile = Store.computeStyleProfile(glyphs, { penWidth: settings.penWidth });
+    const totalGlyphsWritten = Object.keys(glyphs).length;
+    const inferActive = Boolean(settings.inferStyle) && totalGlyphsWritten > 0;
+    const styleCtx = { inferActive, profile };
+
     const measureCanvas = document.createElement('canvas');
     const measureCtx = measureCanvas.getContext('2d');
-    const lines = layoutParagraphs(text, usableWidth, fontSize, glyphs, measureCtx);
+    const lines = layoutParagraphs(text, usableWidth, fontSize, glyphs, measureCtx, styleCtx);
 
     const minRows = 9;
     const totalRows = Math.max(minRows, lines.length);
@@ -332,6 +385,7 @@
     const missingList = [];
     let totalVisibleChars = 0;
     let writtenCount = 0;
+    let inferredCount = 0;
     let charIndex = 0;
 
     for (let row = 0; row < lines.length; row++) {
@@ -377,12 +431,58 @@
             missingList.push(ch);
           }
 
-          c.save();
-          c.font = `500 ${Math.round(fontSize * 1.18)}px "Caveat", "Gaegu", "Noto Sans TC", cursive`;
-          c.textBaseline = 'alphabetic';
-          c.fillStyle = 'rgba(104, 115, 133, 0.72)';
-          c.fillText(ch, cursorX, baselineY);
-          c.restore();
+          if (inferActive) {
+            inferredCount++;
+            const jitterY = seededSigned(charIndex, 11) * profile.baselineJitterPx;
+            const rotRad = (seededSigned(charIndex, 23) * profile.rotationJitterDeg * Math.PI) / 180;
+            const slantRad = (profile.slantDeg * Math.PI) / 180;
+            const spec = getUnwrittenFontSpec(ch, fontSize, profile, true);
+            const charScaleX = spec.cjk ? Math.max(0.86, profile.scaleX) : profile.scaleX;
+            const charScaleY = Store.UPPER.includes(ch)
+              ? profile.upperScaleY
+              : (Store.LOWER.includes(ch) ? profile.lowerScaleY : profile.scaleY);
+            const rawShiftY = profile.baselineOffset * boxSize;
+            const baseShiftY = Math.max(-fontSize * 0.14, Math.min(fontSize * 0.14, rawShiftY));
+
+            c.save();
+            c.translate(cursorX + item.w * 0.5, baselineY + baseShiftY + jitterY);
+            c.rotate(rotRad);
+            c.transform(1, 0, -Math.tan(slantRad), 1, 0, 0);
+            c.scale(charScaleX, charScaleY);
+
+            c.font = spec.font;
+            c.textAlign = 'center';
+            c.textBaseline = 'alphabetic';
+            c.fillStyle = inkColor;
+            c.strokeStyle = inkColor;
+            c.globalAlpha = 1.0;
+            c.lineJoin = 'round';
+            c.lineCap = 'round';
+
+            if (profile.thicknessFactor > 1.04) {
+              const strokeRatio = spec.cjk ? 0.032 : 0.055;
+              const maxRatio = spec.cjk ? 0.042 : 0.075;
+              const extraStroke = (profile.thicknessFactor - 1.0) * fontSize * strokeRatio;
+              c.lineWidth = Math.max(0.45, Math.min(fontSize * maxRatio, extraStroke));
+              c.strokeText(ch, 0, 0);
+              if (!spec.cjk) {
+                const off = Math.min(0.65, (profile.thicknessFactor - 1.0) * 0.65);
+                if (off >= 0.2) {
+                  c.fillText(ch, -off, 0);
+                  c.fillText(ch, off, 0);
+                }
+              }
+            }
+            c.fillText(ch, 0, 0);
+            c.restore();
+          } else {
+            c.save();
+            c.font = `500 ${Math.round(fontSize * 1.18)}px "Caveat", "Gaegu", "Noto Sans TC", cursive`;
+            c.textBaseline = 'alphabetic';
+            c.fillStyle = 'rgba(104, 115, 133, 0.72)';
+            c.fillText(ch, cursorX, baselineY);
+            c.restore();
+          }
         }
 
         cursorX += item.w;
@@ -393,16 +493,41 @@
     return {
       totalChars: totalVisibleChars,
       writtenCount,
+      inferredCount,
       missingChars: missingList,
+      inferActive,
+      profile,
       lineCount: lines.length,
       width: targetCanvas.width,
       height: targetCanvas.height
     };
   }
 
+  function renderStyleSummaryBar(profile) {
+    if (!styleSummaryEl || !profile) return;
+    styleSummaryEl.innerHTML = '';
+
+    const title = document.createElement('span');
+    title.className = 'style-summary-title';
+    title.textContent = '字跡風格推測';
+
+    const row = document.createElement('div');
+    row.className = 'style-chip-row';
+
+    for (const line of profile.summaryLines) {
+      const chip = document.createElement('span');
+      chip.className = `style-chip${profile.ready ? '' : ' is-pending'}`;
+      chip.textContent = line;
+      row.appendChild(chip);
+    }
+
+    styleSummaryEl.append(title, row);
+  }
+
   function updateBanner(info) {
     lastRenderInfo = info;
     const totalGlyphsWritten = Object.keys(appCtx.state.glyphs).length;
+    const inferOn = Boolean(appCtx.state.settings.inferStyle);
 
     bannerEl.innerHTML = '';
     bannerEl.classList.remove('is-warn', 'is-success');
@@ -418,7 +543,36 @@
       btn.textContent = '去字帖';
       btn.addEventListener('click', () => appCtx.openTab('grid'));
       bannerEl.append(p, btn);
-    } else if (info.missingChars.length > 0) {
+      statsEl.textContent = `共 ${info.totalChars} 字（親筆 0 / 示範字體 ${info.totalChars}）`;
+    } else if (info.missingChars.length === 0) {
+      bannerEl.classList.add('is-success');
+      const p = document.createElement('p');
+      p.className = 'status-banner-msg';
+      p.textContent = '太好喇！呢篇筆記入面全部字都已經係你嘅親筆字跡 ✓';
+      bannerEl.appendChild(p);
+      statsEl.textContent = `共 ${info.totalChars} 字（親筆 ${info.writtenCount} / 推測 0）`;
+    } else if (inferOn) {
+      bannerEl.classList.add('is-success');
+      const p = document.createElement('p');
+      p.className = 'status-banner-msg';
+      p.textContent = `已寫 ${info.writtenCount} 字用真字跡；未寫 ${info.inferredCount} 字根據你字跡推測`;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-primary btn-sm';
+      btn.textContent = '去寫埋佢';
+      btn.addEventListener('click', () => {
+        const firstMissing = info.missingChars[0];
+        if (!Store.BASE_SET.has(firstMissing) && !appCtx.state.customChars.includes(firstMissing)) {
+          appCtx.state.customChars.push(firstMissing);
+          Store.saveState(appCtx.state);
+          appCtx.onDataChanged();
+        }
+        appCtx.openWrite(firstMissing, 'notes');
+      });
+      bannerEl.append(p, btn);
+      statsEl.textContent = `共 ${info.totalChars} 字（親筆 ${info.writtenCount} / 推測 ${info.inferredCount}）`;
+    } else {
       bannerEl.classList.add('is-warn');
       const previewList = info.missingChars.slice(0, 18).join(' ');
       const suffix = info.missingChars.length > 18 ? '…' : '';
@@ -440,15 +594,10 @@
         appCtx.openWrite(firstMissing, 'notes');
       });
       bannerEl.append(p, btn);
-    } else {
-      bannerEl.classList.add('is-success');
-      const p = document.createElement('p');
-      p.className = 'status-banner-msg';
-      p.textContent = '太好喇！呢篇筆記入面全部字都已經係你嘅親筆字跡 ✓';
-      bannerEl.appendChild(p);
+      statsEl.textContent = `共 ${info.totalChars} 字（親筆 ${info.writtenCount} / 示範字體 ${info.totalChars - info.writtenCount}）`;
     }
 
-    statsEl.textContent = `共 ${info.totalChars} 字（親筆 ${info.writtenCount} / 示範字體 ${info.totalChars - info.writtenCount}）`;
+    renderStyleSummaryBar(info.profile);
   }
 
   function render() {
