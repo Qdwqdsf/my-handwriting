@@ -182,11 +182,13 @@
 
     const glyph = glyphs[ch];
     if (glyph && glyph.strokes && glyph.strokes.length > 0) {
-      const boxW = fontSize * 1.15;
-      const b = Store.computeGlyphBounds(glyph.strokes);
-      const strokeSpan = Math.max(0.06, b.maxX - b.minX);
-      const pad = isCJK(ch) ? fontSize * 0.14 : fontSize * 0.12;
-      return Math.max(fontSize * 0.20, strokeSpan * boxW + pad);
+      const boxSize = fontSize * 1.15;
+      const fit = Store.computeFitTransform(glyph.strokes, ch, 0, 0, boxSize, boxSize, {
+        mode: 'notes',
+        alignX: 'left'
+      });
+      const pad = isCJK(ch) ? fontSize * 0.14 : fontSize * 0.13;
+      return Math.max(fontSize * 0.24, fit.fittedWidth + pad);
     }
 
     const inferActive = Boolean(styleCtx && styleCtx.inferActive);
@@ -406,15 +408,22 @@
 
         if (glyph && glyph.strokes && glyph.strokes.length > 0) {
           writtenCount++;
-          const bounds = Store.computeGlyphBounds(glyph.strokes);
           const jitterY = seededSigned(charIndex, 11) * 1.5;
           const rotRad = (seededSigned(charIndex, 23) * 1.2 * Math.PI) / 180;
 
-          // Align glyph's internal baseline (0.78 * boxSize) onto paper baselineY
+          // Align fitted glyph's internal baseline (0.78 * boxSize) onto paper baselineY
           const boxTop = baselineY - 0.78 * boxSize + jitterY;
-          const boxLeft = cursorX - bounds.minX * boxSize + fontSize * 0.04;
-          const cx = boxLeft + ((bounds.minX + bounds.maxX) / 2) * boxSize;
-          const cy = boxTop + 0.5 * boxSize;
+          const boxLeft = cursorX + fontSize * 0.05;
+          const fit = Store.computeFitTransform(glyph.strokes, ch, boxLeft, boxTop, boxSize, boxSize, {
+            mode: 'notes',
+            alignX: 'left'
+          });
+          const cx = (fit.drawMinX + fit.drawMaxX) / 2;
+          const cy = (fit.drawMinY + fit.drawMaxY) / 2;
+
+          const penFactor = Math.max(0.65, Math.min(1.55, (glyph.penWidth || settings.penWidth || 5) / 5));
+          const cjkFactor = isCJK(ch) ? 0.85 : 1;
+          const glyphStrokeW = Math.max(1.4, strokeWidth * penFactor * cjkFactor);
 
           c.save();
           c.translate(cx, cy);
@@ -422,7 +431,12 @@
           c.translate(-cx, -cy);
           Store.drawStrokesCanvas(c, glyph.strokes, boxLeft, boxTop, boxSize, boxSize, {
             color: inkColor,
-            baseWidth: strokeWidth
+            baseWidth: glyphStrokeW,
+            minWidth: 1.4,
+            fit: true,
+            char: ch,
+            fitMode: 'notes',
+            alignX: 'left'
           });
           c.restore();
         } else {
