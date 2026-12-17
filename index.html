@@ -126,10 +126,17 @@
             <div class="write-canvas-wrap" id="write-canvas-wrap">
               <canvas id="write-canvas" aria-label="手寫畫板"></canvas>
             </div>
-            <p class="write-hint">可用 Apple Pencil、手指或滑鼠書寫；支援筆壓感應</p>
+            <p id="write-mode-hint" class="write-hint write-mode-hint">👆 手指/滑鼠都寫得</p>
           </div>
 
           <div class="paper-card write-controls-card">
+            <div class="toggle-row">
+              <label class="toggle-label" for="toggle-pen-only">
+                <span>只用 Apple Pencil 書寫</span>
+                <input type="checkbox" id="toggle-pen-only" />
+              </label>
+            </div>
+
             <div class="control-row">
               <button type="button" id="btn-undo" class="btn btn-secondary">復原</button>
               <button type="button" id="btn-clear" class="btn btn-secondary">清除</button>
@@ -171,6 +178,7 @@
       <!-- 3. 筆記 (Notes Page) -->
       <section id="view-notes" class="view" aria-labelledby="notes-heading" hidden>
         <div id="notes-status-banner" class="paper-card status-banner" aria-live="polite"></div>
+        <div id="notes-style-summary" class="paper-card style-summary-bar" aria-live="polite"></div>
 
         <div class="notes-workspace">
           <div class="paper-card notes-editor-card">
@@ -232,6 +240,13 @@
               </div>
 
               <div class="toggle-row">
+                <label class="toggle-label" for="toggle-infer-style">
+                  <span>推測字跡</span>
+                  <input type="checkbox" id="toggle-infer-style" checked />
+                </label>
+              </div>
+
+              <div class="toggle-row">
                 <label class="toggle-label" for="toggle-margin-line">
                   <span>顯示紅邊線</span>
                   <input type="checkbox" id="toggle-margin-line" checked />
@@ -290,6 +305,12 @@
           </article>
 
           <article class="paper-card settings-card">
+            <h3 class="card-title">字跡風格分析</h3>
+            <p class="card-desc">系統會根據你已經寫好嘅字跡（滿 3 字起），分析筆畫傾斜度、粗幼同字寬比例，幫未寫嘅字推測相近手寫風格。</p>
+            <div id="settings-style-profile" class="style-profile-box"></div>
+          </article>
+
+          <article class="paper-card settings-card">
             <h3 class="card-title">iPad 加至主畫面指南</h3>
             <ol class="guide-list">
               <li>喺 iPad 使用 <strong>Safari</strong> 開啟「我嘅字跡」。</li>
@@ -302,7 +323,7 @@
           <article class="paper-card settings-card settings-card--full">
             <div class="about-head">
               <h3 class="card-title">關於「我嘅字跡」</h3>
-              <span class="version-pill">版本 v1.0</span>
+              <span class="version-pill">版本 v2.0</span>
             </div>
             <p class="card-desc">
               <strong>誠實說明：</strong>你寫低嘅筆劃只會喺呢個應用程式入面即時合成並渲染成筆記圖片（PNG），並唔會安裝成 iPadOS／系統層級嘅字體檔案（OTF/TTF），亦唔會取代其他 App 入面嘅系統鍵盤字體。
