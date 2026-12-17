@@ -1,9 +1,10 @@
-const CACHE_NAME = 'my-handwriting-v3';
+const CACHE_NAME = 'my-handwriting-v4';
 const APP_SHELL = [
   './',
   './index.html',
   './css/style.css',
   './js/store.js',
+  './js/stroke-font.js',
   './js/write.js',
   './js/notes.js',
   './js/app.js',
