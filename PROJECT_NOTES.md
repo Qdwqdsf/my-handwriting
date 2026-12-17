@@ -109,3 +109,24 @@
       - 2x PNG 匯出：`1800x1440`, `565701 bytes`。
     - 手機 `390x844` DPR=2：字帖／筆記／設定全部零橫向捲動（`scrollWidth <= 390`），筆記畫布墨水 `196827 px`。
     - 目視檢查 `screenshot-grid-v4.png`、`screenshot-notes-v4.png` 及 79 字元全表確認清晰可讀、無字距擠迫。
+- **v5.0 筆記頁工作台與可拖放手寫文字框升級（2026-12-17）**：
+  - **主要改動**：
+    1. **主畫面＝筆記頁（`index.html`、`css/style.css`、`js/app.js`）**：開機直接進入筆記工作台，頂欄保留原創品牌「我嘅字跡」`v5.0`、設定掣（slide-over drawer）同匯出 PNG 掣；橫向 `1180x820` 左紙張、右 `Text to Handwriting` 面板；直向 `820x1180` 同手機 `390x844` 面板改為可開關 slide-over sheet，零橫向捲動。
+    2. **多字型支援與舊資料無痛遷移（`js/store.js`）**：繼續沿用 `localStorage` key `my_handwriting_v1`，新增 `fonts` 陣列、`activeFontId`、`typedNote`、`showTypedNote`、`boxes`；自動將舊版 v1–v4 `{glyphs, customChars, settings}` 遷移成第一個字型「我嘅字型 1」，並保持頂層 `glyphs`/`customChars` 同步鏡像以維持向後相容。支援切換、新增（`+ New font`）、改名、刪除（最少留一個＋確認彈窗）及 v5/v4 JSON 匯出匯入。
+    3. **分組字母格與自訂字（`js/app.js`、`js/write.js`）**：依 `a–z 細楷`、`A–Z 大楷`、`0–9 數字`、`標點符號`、`自訂字 / 其他語言` 分組顯示（已寫格用 v3 bbox-fit SVG＋剔號／「太細·重寫」徽章），提供 `+ Add languages` 批量加入自訂字元，書寫畫板保留 v2 防手掌誤觸同 v3 `getCoalescedEvents()`。
+    4. **Convert 與可互動手寫文字框（`js/notes.js`）**：輸入 `Text content` 按 `Convert to handwriting` 即喺紙張上生成手寫文字框（旁邊保留可編輯／可刪除嘅「打字原文 · Typed」對照）；文字框支援 Pointer Events 選取、拖動移位（`touch-action: none` + `setPointerCapture`）、右下角控制點縮放字體重繪、刪除掣，位置／大小／內容全部持久化，並與 2x PNG 匯出完全一致。
+    5. **誠實標示與 PWA（`js/notes.js`、`sw.js`）**：面板實時顯示「親筆 X / 根據你字跡生成 Y」、真正中文字元觸發「未寫中文暫以墨跡風格模擬」、可點擊缺字 chips 直達書寫畫板；`sw.js` 升至 `my-handwriting-v5`（HTML/JS/CSS network-first）。
+  - **v5.0 自動化實測（`tests/v5-test.mjs`，Headless Chromium DPR=2，0 console / page errors，0 外部請求）**：
+    - 舊版 v4 遷移（細小偏位 `A B C D` + `['永']`）：自動遷入 `font_1`（「我嘅字型 1」），頂層 `glyphs` 鏡像保留 `A,B,C,D`；字母格 SVG 高度 `A=46.7, B=70.0, C=61.7, D=70.0`（viewBox 100）；Convert `"ABCD"` 後文字框墨水 `3040 px`、高度 `25.0 CSS px`（正常可讀，無縮成點）。
+    - 多字型 CRUD：新增「筆記字型 B」→ 改名「英文速寫」→ 切換並刪除（含確認）→ 最後一個字型刪除掣停用保護。
+    - 完整流程：新增自訂字 `'水'` → 合成 `pen` PointerEvent 寫 `'a'`（自動啟用 `penOnly=true`，後續 `touch` 筆劃被忽略、`strokesAfterTouch=1`）→ 儲存返格仔見到 SVG → 返筆記頁輸入 `'apple and 水'` 顯示「親筆 / 根據你字跡生成 / 未寫中文暫以墨跡風格模擬」及缺字 chips → Convert 生成文字框 → 合成拖動 `(412,26,376x74)` → `(315,101)` → 拉右下角放大至 `473x122`（`fontSize=35.2`）→ Reload 還原位置尺寸 → 刪除 → 再 Convert → 匯出 2x PNG（`1640x1800`, `170903 bytes`, `blueInk=6046`, `darkTyped=876`）。
+    - 響應式零橫向捲動：`1180x820`、`820x1180`（sheet 開/關）、`390x844`（筆記/sheet/格仔/畫板/設定）全部 `scrollWidth <= innerWidth`。
+  - **截圖清單（已逐張目視檢查無遮擋/擠迫/溢出）**：
+    - `screenshot-v5-note.png`（1180x820 筆記頁連右面板）
+    - `screenshot-v5-box.png`（1180x820 文字框選取狀態）
+    - `screenshot-v5-grid.png`（1180x820 分組字母格）
+    - `screenshot-v5-write.png`（1180x820 書寫畫板）
+    - `screenshot-v5-phone.png`（390x844 手機版 Text to Handwriting sheet）
+  - **誠實限制**：
+    - 自動化測試喺 Linux Headless Chromium 以合成 `PointerEvent` 驗證 `pointerType === 'pen'` 自動啟用防手掌誤觸及忽略 `touch`，實體 iPadOS Safari + Apple Pencil 實際手掌接觸體驗仍需真機確認。
+    - 應用程式只喺本地渲染筆記及匯出 PNG，唔會生成系統字體檔（OTF/TTF）。
