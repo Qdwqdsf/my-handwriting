@@ -2,6 +2,7 @@
   'use strict';
 
   const Store = window.HW.Store;
+  const StrokeFont = window.HW.StrokeFont;
 
   const SAMPLE_NOTES = [
     'The kidneys are two bean-shaped organs located below the rib cage.',
@@ -30,6 +31,8 @@
     totalChars: 0,
     writtenCount: 0,
     inferredCount: 0,
+    inferredStrokeCount: 0,
+    inferredCjkCount: 0,
     missingChars: [],
     inferActive: false,
     profile: null,
@@ -112,12 +115,6 @@
     document.getElementById('btn-export-png').addEventListener('click', () => {
       exportPNG();
     });
-
-    if (document.fonts && document.fonts.ready) {
-      document.fonts.ready.then(() => {
-        if (appCtx.getActiveView() === 'notes') render();
-      });
-    }
   }
 
   function syncControlsFromSettings() {
@@ -158,12 +155,12 @@
     );
   }
 
-  function getUnwrittenFontSpec(ch, fontSize, profile, inferActive) {
+  function getFallbackFontSpec(ch, fontSize, profile, inferActive) {
     const cjk = isCJK(ch);
-    const drawFontSize = cjk ? Math.round(fontSize * 0.96) : Math.round(fontSize * 1.18);
+    const drawFontSize = cjk ? Math.round(fontSize * 0.96) : Math.round(fontSize * 1.0);
     const fontStack = cjk
-      ? '"Kaiti TC", "STKaiti", "BiauKai", "DFKai-SB", "Noto Serif TC", "Noto Sans TC", cursive'
-      : '"Caveat", "Bradley Hand", "Segoe Print", "Noto Sans TC", cursive';
+      ? '"Kaiti TC", "STKaiti", "BiauKai", "DFKai-SB", "Songti TC", "PingFang HK", "Noto Serif TC", "Noto Sans TC", serif'
+      : '"PingFang HK", "Noto Sans TC", sans-serif';
     let weight = 500;
     if (inferActive && profile) {
       if (profile.thicknessFactor >= 1.2) weight = 600;
@@ -193,12 +190,17 @@
 
     const inferActive = Boolean(styleCtx && styleCtx.inferActive);
     const profile = styleCtx && styleCtx.profile;
-    const spec = getUnwrittenFontSpec(ch, fontSize, profile, inferActive);
+
+    if (StrokeFont && StrokeFont.hasChar(ch)) {
+      return StrokeFont.getAdvance(ch, fontSize, profile, inferActive);
+    }
+
+    const spec = getFallbackFontSpec(ch, fontSize, profile, inferActive);
     measureCtx.font = spec.font;
     const m = measureCtx.measureText(ch);
     let adv = spec.cjk
       ? Math.max(fontSize * 0.90, m.width + fontSize * 0.06)
-      : Math.max(fontSize * 0.32, m.width + fontSize * 0.03);
+      : Math.max(fontSize * 0.36, m.width + fontSize * 0.05);
 
     if (inferActive && profile) {
       const slantRad = (profile.slantDeg * Math.PI) / 180;
@@ -388,7 +390,9 @@
     let totalVisibleChars = 0;
     let writtenCount = 0;
     let inferredCount = 0;
-    let charIndex = 0;
+    let inferredStrokeCount = 0;
+    let inferredCjkCount = 0;
+    let visibleCharIdx = 0;
 
     for (let row = 0; row < lines.length; row++) {
       const lineItems = lines[row];
@@ -399,7 +403,6 @@
         const ch = item.ch;
         if (ch === ' ' || ch === '\t') {
           cursorX += item.w;
-          charIndex++;
           continue;
         }
 
@@ -408,8 +411,8 @@
 
         if (glyph && glyph.strokes && glyph.strokes.length > 0) {
           writtenCount++;
-          const jitterY = seededSigned(charIndex, 11) * 1.5;
-          const rotRad = (seededSigned(charIndex, 23) * 1.2 * Math.PI) / 180;
+          const jitterY = seededSigned(visibleCharIdx, 11) * 1.5;
+          const rotRad = (seededSigned(visibleCharIdx, 23) * 1.2 * Math.PI) / 180;
 
           // Align fitted glyph's internal baseline (0.78 * boxSize) onto paper baselineY
           const boxTop = baselineY - 0.78 * boxSize + jitterY;
@@ -445,18 +448,49 @@
             missingList.push(ch);
           }
 
-          if (inferActive) {
+          if (StrokeFont && StrokeFont.hasChar(ch)) {
+            if (inferActive) {
+              inferredCount++;
+              inferredStrokeCount++;
+              const jitterY = seededSigned(visibleCharIdx, 11) * profile.baselineJitterPx;
+              const rawShiftY = profile.baselineOffset * boxSize;
+              const baseShiftY = Math.max(-fontSize * 0.14, Math.min(fontSize * 0.14, rawShiftY));
+
+              StrokeFont.drawChar(c, ch, cursorX + fontSize * 0.04, baselineY, fontSize, {
+                color: inkColor,
+                profile,
+                seed: visibleCharIdx,
+                offsetY: baseShiftY + jitterY,
+                neutral: false
+              });
+            } else {
+              StrokeFont.drawChar(c, ch, cursorX + fontSize * 0.04, baselineY, fontSize, {
+                color: 'rgba(115, 118, 124, 0.55)',
+                profile: null,
+                seed: visibleCharIdx,
+                offsetY: 0,
+                neutral: true
+              });
+            }
+          } else if (inferActive) {
+            // Unwritten Chinese / fallback glyphs: apply style transforms + layered ink-roughness texture
             inferredCount++;
-            const jitterY = seededSigned(charIndex, 11) * profile.baselineJitterPx;
-            const rotRad = (seededSigned(charIndex, 23) * profile.rotationJitterDeg * Math.PI) / 180;
-            const slantRad = (profile.slantDeg * Math.PI) / 180;
-            const spec = getUnwrittenFontSpec(ch, fontSize, profile, true);
-            const charScaleX = spec.cjk ? Math.max(0.86, profile.scaleX) : profile.scaleX;
-            const charScaleY = Store.UPPER.includes(ch)
-              ? profile.upperScaleY
-              : (Store.LOWER.includes(ch) ? profile.lowerScaleY : profile.scaleY);
+            inferredCjkCount++;
+            const jitterY = seededSigned(visibleCharIdx, 11) * profile.baselineJitterPx;
+            const rotRad = (seededSigned(visibleCharIdx, 23) * profile.rotationJitterDeg * Math.PI) / 180;
+            const slantRad = (profile.slantDeg * 0.85 * Math.PI) / 180;
+            const spec = getFallbackFontSpec(ch, fontSize, profile, true);
+            const charScaleX = (spec.cjk ? Math.max(0.86, profile.scaleX) : profile.scaleX)
+              * (1 + seededSigned(visibleCharIdx, 31) * 0.035);
+            const charScaleY = profile.scaleY * (1 + seededSigned(visibleCharIdx, 37) * 0.03);
             const rawShiftY = profile.baselineOffset * boxSize;
             const baseShiftY = Math.max(-fontSize * 0.14, Math.min(fontSize * 0.14, rawShiftY));
+
+            const roughScale = Math.max(0.7, fontSize / 28);
+            const ox1 = seededSigned(visibleCharIdx, 43) * 0.65 * roughScale;
+            const oy1 = seededSigned(visibleCharIdx, 47) * 0.65 * roughScale;
+            const ox2 = seededSigned(visibleCharIdx, 53) * 0.55 * roughScale;
+            const oy2 = seededSigned(visibleCharIdx, 59) * 0.55 * roughScale;
 
             c.save();
             c.translate(cursorX + item.w * 0.5, baselineY + baseShiftY + jitterY);
@@ -469,38 +503,40 @@
             c.textBaseline = 'alphabetic';
             c.fillStyle = inkColor;
             c.strokeStyle = inkColor;
-            c.globalAlpha = 1.0;
             c.lineJoin = 'round';
             c.lineCap = 'round';
 
-            if (profile.thicknessFactor > 1.04) {
-              const strokeRatio = spec.cjk ? 0.032 : 0.055;
-              const maxRatio = spec.cjk ? 0.042 : 0.075;
-              const extraStroke = (profile.thicknessFactor - 1.0) * fontSize * strokeRatio;
-              c.lineWidth = Math.max(0.45, Math.min(fontSize * maxRatio, extraStroke));
-              c.strokeText(ch, 0, 0);
-              if (!spec.cjk) {
-                const off = Math.min(0.65, (profile.thicknessFactor - 1.0) * 0.65);
-                if (off >= 0.2) {
-                  c.fillText(ch, -off, 0);
-                  c.fillText(ch, off, 0);
-                }
-              }
+            // Layered offset ink passes to break clean digital vector edges
+            c.globalAlpha = 0.34;
+            c.fillText(ch, ox1, oy1);
+            c.globalAlpha = 0.28;
+            c.fillText(ch, ox2, oy2);
+
+            if (profile.thicknessFactor >= 0.95) {
+              const strokeRatio = spec.cjk ? 0.038 : 0.05;
+              const maxRatio = spec.cjk ? 0.065 : 0.075;
+              const edgeW = Math.max(0.45, Math.min(fontSize * maxRatio, profile.thicknessFactor * fontSize * strokeRatio));
+              c.lineWidth = edgeW;
+              c.globalAlpha = 0.55;
+              c.strokeText(ch, ox1 * 0.4, oy1 * 0.4);
             }
+
+            c.globalAlpha = 0.90;
             c.fillText(ch, 0, 0);
             c.restore();
           } else {
+            const spec = getFallbackFontSpec(ch, fontSize, null, false);
             c.save();
-            c.font = `500 ${Math.round(fontSize * 1.18)}px "Caveat", "Gaegu", "Noto Sans TC", cursive`;
+            c.font = spec.font;
             c.textBaseline = 'alphabetic';
-            c.fillStyle = 'rgba(104, 115, 133, 0.72)';
+            c.fillStyle = 'rgba(115, 118, 124, 0.62)';
             c.fillText(ch, cursorX, baselineY);
             c.restore();
           }
         }
 
         cursorX += item.w;
-        charIndex++;
+        visibleCharIdx++;
       }
     }
 
@@ -508,6 +544,8 @@
       totalChars: totalVisibleChars,
       writtenCount,
       inferredCount,
+      inferredStrokeCount,
+      inferredCjkCount,
       missingChars: missingList,
       inferActive,
       profile,
@@ -523,7 +561,7 @@
 
     const title = document.createElement('span');
     title.className = 'style-summary-title';
-    title.textContent = '字跡風格推測';
+    title.textContent = '字跡風格';
 
     const row = document.createElement('div');
     row.className = 'style-chip-row';
@@ -535,7 +573,11 @@
       row.appendChild(chip);
     }
 
-    styleSummaryEl.append(title, row);
+    const note = document.createElement('p');
+    note.className = 'style-honest-note';
+    note.textContent = '未寫嘅英文、數字同符號會按你嘅傾斜、筆粗、字寬同抖動參數以筆劃生成；寫多啲字會越嚟越似你（未寫中文暫以墨跡風格模擬）。';
+
+    styleSummaryEl.append(title, row, note);
   }
 
   function updateBanner(info) {
@@ -550,26 +592,27 @@
       bannerEl.classList.add('is-warn');
       const p = document.createElement('p');
       p.className = 'status-banner-msg';
-      p.textContent = '你仲未寫任何字，暫時用示範字體預覽；去字帖寫低你嘅字跡啦';
+      p.textContent = '你仲未寫任何字，暫時用預設筆劃示範預覽；去字帖寫低你嘅字跡啦';
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn btn-primary btn-sm';
       btn.textContent = '去字帖';
       btn.addEventListener('click', () => appCtx.openTab('grid'));
       bannerEl.append(p, btn);
-      statsEl.textContent = `共 ${info.totalChars} 字（親筆 0 / 示範字體 ${info.totalChars}）`;
+      statsEl.textContent = `共 ${info.totalChars} 字（親筆 0 / 預設示範 ${info.totalChars}）`;
     } else if (info.missingChars.length === 0) {
       bannerEl.classList.add('is-success');
       const p = document.createElement('p');
       p.className = 'status-banner-msg';
       p.textContent = '太好喇！呢篇筆記入面全部字都已經係你嘅親筆字跡 ✓';
       bannerEl.appendChild(p);
-      statsEl.textContent = `共 ${info.totalChars} 字（親筆 ${info.writtenCount} / 推測 0）`;
+      statsEl.textContent = `共 ${info.totalChars} 字（親筆 ${info.writtenCount} / 根據你字跡生成 0）`;
     } else if (inferOn) {
       bannerEl.classList.add('is-success');
       const p = document.createElement('p');
       p.className = 'status-banner-msg';
-      p.textContent = `已寫 ${info.writtenCount} 字用真字跡；未寫 ${info.inferredCount} 字根據你字跡推測`;
+      const cjkSuffix = info.inferredCjkCount > 0 ? '（含中文墨跡模擬）' : '';
+      p.textContent = `親筆 ${info.writtenCount} / 根據你字跡生成 ${info.inferredCount}${cjkSuffix} · 寫多啲字會更貼近你手勢`;
 
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -585,7 +628,7 @@
         appCtx.openWrite(firstMissing, 'notes');
       });
       bannerEl.append(p, btn);
-      statsEl.textContent = `共 ${info.totalChars} 字（親筆 ${info.writtenCount} / 推測 ${info.inferredCount}）`;
+      statsEl.textContent = `共 ${info.totalChars} 字（親筆 ${info.writtenCount} / 根據你字跡生成 ${info.inferredCount}）`;
     } else {
       bannerEl.classList.add('is-warn');
       const previewList = info.missingChars.slice(0, 18).join(' ');
@@ -608,7 +651,7 @@
         appCtx.openWrite(firstMissing, 'notes');
       });
       bannerEl.append(p, btn);
-      statsEl.textContent = `共 ${info.totalChars} 字（親筆 ${info.writtenCount} / 示範字體 ${info.totalChars - info.writtenCount}）`;
+      statsEl.textContent = `共 ${info.totalChars} 字（親筆 ${info.writtenCount} / 未寫 ${info.totalChars - info.writtenCount}）`;
     }
 
     renderStyleSummaryBar(info.profile);
