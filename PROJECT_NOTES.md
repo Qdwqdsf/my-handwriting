@@ -18,17 +18,21 @@
   - 純 Pointer Events（支援 Apple Pencil `pressure` 壓感、觸控防捲動 `touch-action: none`、`setPointerCapture`），同時相容合成 `PointerEvent` 測試。
   - v2 防手掌誤觸（Palm Rejection）：「只用 Apple Pencil 書寫」開關（`settings.penOnly`），首次偵測到 `pen` 指標時自動啟用並持久化 `penDetected`，未偵測前允許手指/滑鼠；啟用後忽略 `touch`/`mouse` 繪畫及多點觸控干擾（追蹤 `activePointerId`），並顯示目前書寫模式提示（`✏️ 只接受 Apple Pencil，手掌掂到唔會畫` / `👆 手指/滑鼠都寫得`）。
   - 支援復原、清除、筆粗調整、上下一個字切換、儲存並下一個、移除字跡、刪除自訂字及鍵盤快捷鍵（← / → / Ctrl+Z）。
+- `js/stroke-font.js`:
+  - v4 新增純單筆劃向量字形庫與風格生成引擎（`window.HW.StrokeFont`）：收錄全部 79 個 `BASE_CHARS`（`A-Z`、`a-z`、`0-9` 及 17 個指定標點）外加 12 個常用 ASCII 符號。
+  - **資料來源與授權（Attribution）**：所有向量筆劃座標皆為本專案原創手繪（original hand-authored informal single-stroke polylines in `0..100` box），無任何外部字庫或 Hershey／Google Fonts 依賴，完全離線可用。
+  - 根據 `computeStyleProfile` 嘅傾斜角度、字寬比、大小楷高度比、曲率與筆觸粗細進行即時向量變換，加入以可見字元索引為種子嘅決定性微幅抖動（確保同一字元重複出現有自然差異，且預覽同 2x PNG 匯出完全一致）及筆劃起落筆壓感收尖（stroke taper）。
 - `js/notes.js`:
   - 內置腎臟科學英文範例筆記，支援按字詞換行（Word Wrap）、空格推進與換行保留。
   - 已寫字元使用儲存筆劃繪製並加入以字元索引為種子嘅決定性隨機基線抖動（±1.5px）與旋轉（±1.2°）。
-  - v2 推測字跡（「推測字跡」開關 `settings.inferStyle` 預設開啟）：未寫字元（含中文）使用推測風格變形（`skewX` 傾斜、`scaleX`/`scaleY` 比例、粗細補筆、基線偏移同隨機旋轉抖動）配合相同墨水色及不透明度繪製；關閉則還原淡色示範字體與缺字清單提示。
-  - 橫幅顯示「已寫 X 字用真字跡；未寫 Y 字根據你字跡推測」及風格摘要標籤列。
-  - 支援橫線 / 方格 / 空白紙張、紅邊線開關、墨水顏色（黑 / 藍 / 紅）、字體大小與行距調整，以及 2x 離線 Canvas PNG 匯出（完全包含推測字跡渲染）。
+  - v4 筆劃生成（「根據你字跡生成未寫字」開關 `settings.inferStyle` 預設開啟）：未寫英文、數字與標點完全唔再用 `Caveat` 等電腦字體，改為呼叫 `StrokeFont.drawChar` 以向量筆劃即時渲染，字寬推進由 `StrokeFont.getAdvance` 計算；未寫中文則以系統楷書／黑體配合用戶斜度、比例、隨機抖動及多層微偏移描邊（ink-roughness texture）模擬墨跡質感。關閉開關則顯示淡灰中立筆劃示範與缺字清單。
+  - 橫幅顯示「親筆 X / 根據你字跡生成 Y」及「字跡風格」摘要欄（含誠實說明：生成字跟隨風格參數，寫多啲字會更貼近手勢）。
+  - 支援橫線 / 方格 / 空白紙張、紅邊線開關、墨水顏色（黑 / 藍 / 紅）、字體大小與行距調整，以及與預覽共用同一條渲染路徑嘅 2x 離線 Canvas PNG 匯出。
 - `js/app.js`:
   - 視圖與分頁控制、字帖篩選與新增自訂字、設定頁「字跡風格分析」卡片、JSON 備份還原（合併 / 取代）及重置。
   - 測試用 `?debug=1` 專屬 hook（`window.__hw`），一般正式瀏覽唔會暴露。
 - `manifest.webmanifest` + `sw.js`:
-  - v3 更新為 `my-handwriting-v3`，HTML/JS/CSS 改用 Network-first（離線 fallback 至 cache），圖示與 manifest 用 Cache-first，並加入 `skipWaiting()`、`clients.claim()` 及頁面載入 `registration.update()` + `controllerchange` 防迴圈自動重整。搭配 `icon-192.png`、`icon-512.png`、`apple-touch-icon.png`。
+  - v4 更新為 `my-handwriting-v4` 並將 `./js/stroke-font.js` 加入 `APP_SHELL`；HTML/JS/CSS 採用 Network-first（離線 fallback 至 cache），圖示與 manifest 用 Cache-first，並加入 `skipWaiting()`、`clients.claim()` 及頁面載入 `registration.update()` + `controllerchange` 防迴圈自動重整。搭配 `icon-192.png`、`icon-512.png`、`apple-touch-icon.png`。
 
 ## 資料儲存鍵與格式 (Storage Schema)
 `localStorage` key: `my_handwriting_v1`
@@ -86,3 +90,22 @@
       - 截斷點字跡 `'F'` 顯示「太細·重寫」徽章且點擊可直達書寫頁；舊版 v1/v2 `localStorage` 載入完整並自動救回細字；2x PNG 匯出（`1800x1128`, `98449 bytes`）、防手掌誤觸、風格推測及離線 SW 快取全部通過。
     - 手機 `390x844` DPR=2：零橫向捲動，細字 `A` 佔格仔高度 `60.7%`。
     - 目視檢查截圖 `screenshot-grid-v3.png` 及 `screenshot-notes-v3.png` 確認清晰可讀。
+- **v4.0 筆劃生成手寫升級（2026-12-17）**：
+  - **改造內容**：
+    1. 移除 `index.html`、`css/style.css` 及 `js/notes.js` 對 Google Fonts / `Caveat` Webfont 嘅依賴，拉丁字母、數字及 17 個基本標點改用全新 `js/stroke-font.js` 單筆劃向量路徑即時渲染（含斜度、字寬、大小楷比例、筆觸收尖及決定性逐字微變）。
+    2. `js/store.js` 改善非截斷字跡嘅 `capToXRatio` 原生比例量度，保留 `my_handwriting_v1` 儲存鍵及 v3 bbox-fit / 防手掌誤觸邏輯。
+    3. 未寫中文加入斜度／比例／抖動加上多層微偏移及圓角描邊（ink-roughness）質感，並於橫幅／風格欄誠實標示中文為墨跡模擬、寫更多字會更接近真跡。
+    4. `sw.js` 升級至 `my-handwriting-v4`，全站版本標籤及 JSON 匯出升為 `v4.0`。
+  - **v4.0 像素實測（`tests/v4-test.mjs`，Headless Chromium + Playwright，封鎖 Google Fonts，0 console / page errors）**：
+    - Google Fonts 請求數：`0`（`external=0`）。
+    - iPad `1180x820` DPR=2（注入 5 個右斜 20°、筆粗 10px 嘅 `A H E l o` 字跡）：
+      - 風格分析：`向右斜 20° | 筆畫偏粗 | 字形偏窄`（`slantDeg=19.6°`, `thickness=1.95x`）。
+      - 封鎖字型後未寫英文句子墨水像素：`26125 px`（純未寫字元句 `18440 px`）。
+      - 字高比例（`fontSize=28`）：未寫大楷 `BDGKMPQ` 墨水高度 `28.0 px`（`100.0%`）；未寫 x-height 細楷 `acmnrsuvwxz` `20.0 px`（`71.4%`）。
+      - 同字微變與決定性：`"e   e"` 兩粒 `'e'` 裁剪差異 `44 px`（`4.3%`），重繪雜湊完全一致（`true`）。
+      - 傾斜與粗幼對比（未寫探針 `"IFKLT"`）：斜粗組實測 `13.1°`（`2848 px`）vs 端正幼組 `-1.5°`（`975 px`），角度差 `14.6°`、墨水像素比 `2.92x`。
+      - 中文墨跡模擬（`"腎臟過濾水分"`）：`9290 px`（`inferredCjkCount=6`，Linux 環境以系統 `Noto Sans TC`／`Noto Serif TC` 渲染）。
+      - `StrokeFont` 覆蓋率：`79/79` `BASE_CHARS`；開關切換 `OFF -> ON`：`offBlueInk=0`, `offPlaceholderInk=1935`, `restoredBlueInk=3941`。
+      - 2x PNG 匯出：`1800x1440`, `565701 bytes`。
+    - 手機 `390x844` DPR=2：字帖／筆記／設定全部零橫向捲動（`scrollWidth <= 390`），筆記畫布墨水 `196827 px`。
+    - 目視檢查 `screenshot-grid-v4.png`、`screenshot-notes-v4.png` 及 79 字元全表確認清晰可讀、無字距擠迫。
