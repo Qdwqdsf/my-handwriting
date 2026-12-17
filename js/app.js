@@ -358,7 +358,7 @@
   function exportJSON() {
     const payload = {
       app: '我嘅字跡',
-      version: '3.0',
+      version: '4.0',
       exportedAt: new Date().toISOString(),
       glyphs: state.glyphs,
       customChars: state.customChars,
@@ -583,7 +583,8 @@
       },
       computeFitTransform(strokes, char, boxX, boxY, boxW, boxH, opts) {
         return Store.computeFitTransform(strokes, char, boxX, boxY, boxW, boxH, opts);
-      }
+      },
+      strokeFont: window.HW.StrokeFont
     };
   }
 
