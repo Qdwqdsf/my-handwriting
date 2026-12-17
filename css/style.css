@@ -34,8 +34,8 @@
   --radius-control: 12px;
   --radius-pill: 999px;
 
-  --font-ui: "Noto Sans TC", "PingFang HK", "Microsoft JhengHei", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-hand: "Caveat", "Gaegu", "Noto Sans TC", cursive;
+  --font-ui: "PingFang HK", "Heiti TC", "Microsoft JhengHei", "Noto Sans TC", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-hand: "PingFang HK", "Noto Sans TC", sans-serif;
 }
 
 *,
@@ -856,6 +856,14 @@ input[type="range"] {
   background: var(--warn-bg);
   border-color: var(--warn-border);
   color: var(--warn-text);
+}
+
+.style-honest-note {
+  margin: 2px 0 0;
+  flex-basis: 100%;
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+  line-height: 1.4;
 }
 
 .style-profile-box {
