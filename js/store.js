@@ -8,8 +8,21 @@
   const DIGITS = '0123456789'.split('');
   // All 17 punctuation symbols specified in SPEC.md
   const PUNCT = ['.', ',', '!', '?', "'", '"', '-', ':', ';', '(', ')', '&', '%', '$', '+', '=', '/'];
-  const BASE_CHARS = [...UPPER, ...LOWER, ...DIGITS, ...PUNCT];
+  const BASE_CHARS = [...LOWER, ...UPPER, ...DIGITS, ...PUNCT];
   const BASE_SET = new Set(BASE_CHARS);
+
+  const GROUPS = [
+    { key: 'lower', label: 'a–z 細楷', chars: LOWER },
+    { key: 'upper', label: 'A–Z 大楷', chars: UPPER },
+    { key: 'digit', label: '0–9 數字', chars: DIGITS },
+    { key: 'punct', label: '標點符號', chars: PUNCT }
+  ];
+
+  const DEFAULT_TYPED_NOTE = [
+    'The kidneys are two bean-shaped organs located below the rib cage.',
+    'Each kidney contains about 1 million tiny filtering units called nephrons!',
+    'Stay hydrated (6-8 glasses of water) to keep your kidneys healthy.'
+  ].join('\n');
 
   const DEFAULT_SETTINGS = {
     penWidth: 5,
@@ -23,11 +36,28 @@
     inferStyle: true
   };
 
-  function createEmptyState() {
+  function createEmptyFont(id, name, createdAt) {
     return {
+      id: id || 'font_1',
+      name: name || '我嘅字型 1',
       glyphs: {},
       customChars: [],
-      settings: { ...DEFAULT_SETTINGS }
+      createdAt: typeof createdAt === 'number' ? createdAt : Date.now()
+    };
+  }
+
+  function createEmptyState() {
+    const firstFont = createEmptyFont('font_1', '我嘅字型 1');
+    return {
+      version: 5,
+      activeFontId: firstFont.id,
+      fonts: [firstFont],
+      glyphs: firstFont.glyphs,
+      customChars: firstFont.customChars,
+      settings: { ...DEFAULT_SETTINGS },
+      typedNote: DEFAULT_TYPED_NOTE,
+      showTypedNote: true,
+      boxes: []
     };
   }
 
@@ -109,6 +139,175 @@
     return s;
   }
 
+  function sanitizeGlyphMap(raw) {
+    const glyphs = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return glyphs;
+    for (const [char, entry] of Object.entries(raw)) {
+      if (typeof char !== 'string' || Array.from(char).length !== 1) continue;
+      if (!entry || typeof entry !== 'object') continue;
+      const strokes = normalizeStrokes(entry.strokes);
+      if (strokes.length === 0) continue;
+      glyphs[char] = {
+        strokes,
+        updatedAt: typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now()
+      };
+      if (typeof entry.penWidth === 'number' && Number.isFinite(entry.penWidth)) {
+        glyphs[char].penWidth = clamp(entry.penWidth, 2, 14);
+      }
+    }
+    return glyphs;
+  }
+
+  function sanitizeFont(raw, fallbackIdx) {
+    const idx = typeof fallbackIdx === 'number' ? fallbackIdx : 1;
+    const obj = raw && typeof raw === 'object' ? raw : {};
+    const id = typeof obj.id === 'string' && obj.id.trim()
+      ? obj.id.trim().slice(0, 64)
+      : `font_${idx}_${Date.now()}`;
+    const name = typeof obj.name === 'string' && obj.name.trim()
+      ? obj.name.trim().slice(0, 40)
+      : `我嘅字型 ${idx}`;
+    const glyphs = sanitizeGlyphMap(obj.glyphs);
+    const customChars = sanitizeCustomChars(obj.customChars);
+    const customSet = new Set(customChars);
+    for (const ch of Object.keys(glyphs)) {
+      if (!BASE_SET.has(ch) && !customSet.has(ch)) {
+        customSet.add(ch);
+        customChars.push(ch);
+      }
+    }
+    return {
+      id,
+      name,
+      glyphs,
+      customChars,
+      createdAt: typeof obj.createdAt === 'number' && Number.isFinite(obj.createdAt) ? obj.createdAt : Date.now()
+    };
+  }
+
+  function sanitizeBoxes(rawBoxes, settings) {
+    if (!Array.isArray(rawBoxes)) return [];
+    const s = settings || DEFAULT_SETTINGS;
+    const out = [];
+    const seenIds = new Set();
+    for (let i = 0; i < rawBoxes.length; i++) {
+      const b = rawBoxes[i];
+      if (!b || typeof b !== 'object') continue;
+      if (typeof b.text !== 'string' || !b.text.trim()) continue;
+      let id = typeof b.id === 'string' && b.id.trim() ? b.id.trim().slice(0, 64) : `box_${i + 1}`;
+      if (seenIds.has(id)) id = `${id}_${i}`;
+      seenIds.add(id);
+
+      const x = typeof b.x === 'number' && Number.isFinite(b.x) ? clamp(b.x, 0, 700) : 412;
+      const y = typeof b.y === 'number' && Number.isFinite(b.y) ? clamp(b.y, 0, 4000) : 26;
+      const width = typeof b.width === 'number' && Number.isFinite(b.width) ? clamp(b.width, 120, 800) : 376;
+      const height = typeof b.height === 'number' && Number.isFinite(b.height) ? clamp(b.height, 56, 2000) : 160;
+      const fontSize = typeof b.fontSize === 'number' && Number.isFinite(b.fontSize) ? clamp(b.fontSize, 14, 72) : s.fontSize;
+      const lineHeight = typeof b.lineHeight === 'number' && Number.isFinite(b.lineHeight) ? clamp(b.lineHeight, 1.3, 2.5) : s.lineHeight;
+      const inkColor = typeof b.inkColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(b.inkColor) ? b.inkColor : null;
+      const fontId = typeof b.fontId === 'string' && b.fontId.trim() ? b.fontId.trim() : null;
+
+      out.push({
+        id,
+        text: b.text,
+        fontId,
+        x: Math.round(x),
+        y: Math.round(y),
+        width: Math.round(width),
+        height: Math.round(height),
+        fontSize: Math.round(fontSize * 10) / 10,
+        lineHeight: Math.round(lineHeight * 100) / 100,
+        inkColor
+      });
+    }
+    return out;
+  }
+
+  function getActiveFont(state) {
+    if (!state || !Array.isArray(state.fonts) || state.fonts.length === 0) return null;
+    return state.fonts.find((f) => f.id === state.activeFontId) || state.fonts[0];
+  }
+
+  function getFontById(state, fontId) {
+    if (!state || !Array.isArray(state.fonts) || state.fonts.length === 0) return null;
+    if (fontId) {
+      const found = state.fonts.find((f) => f.id === fontId);
+      if (found) return found;
+    }
+    return getActiveFont(state);
+  }
+
+  function syncActiveFontMirror(state) {
+    if (!state) return state;
+    if (!Array.isArray(state.fonts) || state.fonts.length === 0) {
+      const first = createEmptyFont('font_1', '我嘅字型 1');
+      if (state.glyphs && typeof state.glyphs === 'object') {
+        first.glyphs = sanitizeGlyphMap(state.glyphs);
+      }
+      if (Array.isArray(state.customChars)) {
+        first.customChars = sanitizeCustomChars(state.customChars);
+      }
+      state.fonts = [first];
+    }
+    const active = getActiveFont(state) || state.fonts[0];
+    state.activeFontId = active.id;
+    state.glyphs = active.glyphs;
+    state.customChars = active.customChars;
+    return state;
+  }
+
+  function setActiveFont(state, fontId) {
+    if (!state || !Array.isArray(state.fonts)) return false;
+    const found = state.fonts.find((f) => f.id === fontId);
+    if (!found) return false;
+    state.activeFontId = found.id;
+    syncActiveFontMirror(state);
+    return true;
+  }
+
+  function createFont(state, name) {
+    if (!state) return null;
+    if (!Array.isArray(state.fonts)) state.fonts = [];
+    const existingIds = new Set(state.fonts.map((f) => f.id));
+    let n = state.fonts.length + 1;
+    let id = `font_${Date.now()}_${n}`;
+    while (existingIds.has(id)) {
+      n++;
+      id = `font_${Date.now()}_${n}`;
+    }
+    const cleanName = typeof name === 'string' && name.trim()
+      ? name.trim().slice(0, 40)
+      : `我嘅字型 ${state.fonts.length + 1}`;
+    const font = createEmptyFont(id, cleanName);
+    state.fonts.push(font);
+    state.activeFontId = font.id;
+    syncActiveFontMirror(state);
+    return font;
+  }
+
+  function renameFont(state, fontId, newName) {
+    const font = getFontById(state, fontId);
+    if (!font) return false;
+    const trimmed = typeof newName === 'string' ? newName.trim().slice(0, 40) : '';
+    if (!trimmed) return false;
+    font.name = trimmed;
+    return true;
+  }
+
+  function deleteFont(state, fontId) {
+    if (!state || !Array.isArray(state.fonts) || state.fonts.length <= 1) {
+      return { ok: false, error: '最少要保留一個字型' };
+    }
+    const idx = state.fonts.findIndex((f) => f.id === fontId);
+    if (idx < 0) return { ok: false, error: '搵唔到該字型' };
+    state.fonts.splice(idx, 1);
+    if (state.activeFontId === fontId) {
+      state.activeFontId = state.fonts[0].id;
+    }
+    syncActiveFontMirror(state);
+    return { ok: true };
+  }
+
   function loadState() {
     const fallback = createEmptyState();
     try {
@@ -117,27 +316,82 @@
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== 'object') return fallback;
 
-      const customChars = sanitizeCustomChars(parsed.customChars);
       const settings = sanitizeSettings(parsed.settings);
-      const glyphs = {};
+      let fonts = [];
+      let activeFontId = null;
+      let migratedFromLegacy = false;
 
-      if (parsed.glyphs && typeof parsed.glyphs === 'object') {
-        for (const [char, entry] of Object.entries(parsed.glyphs)) {
-          if (typeof char !== 'string' || Array.from(char).length !== 1) continue;
-          if (!entry || typeof entry !== 'object') continue;
-          const strokes = normalizeStrokes(entry.strokes);
-          if (strokes.length === 0) continue;
-          glyphs[char] = {
-            strokes,
-            updatedAt: typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now()
-          };
-          if (typeof entry.penWidth === 'number' && Number.isFinite(entry.penWidth)) {
-            glyphs[char].penWidth = clamp(entry.penWidth, 2, 14);
+      if (Array.isArray(parsed.fonts) && parsed.fonts.length > 0) {
+        const usedIds = new Set();
+        for (let i = 0; i < parsed.fonts.length; i++) {
+          const f = sanitizeFont(parsed.fonts[i], i + 1);
+          if (usedIds.has(f.id)) f.id = `${f.id}_${i + 1}`;
+          usedIds.add(f.id);
+          fonts.push(f);
+        }
+        activeFontId = typeof parsed.activeFontId === 'string' && usedIds.has(parsed.activeFontId)
+          ? parsed.activeFontId
+          : fonts[0].id;
+
+        // Round-trip safety if v4 overwrote top-level glyphs on single-font store
+        if (fonts.length === 1 && Object.keys(fonts[0].glyphs).length === 0 && parsed.glyphs) {
+          const legacyGlyphs = sanitizeGlyphMap(parsed.glyphs);
+          if (Object.keys(legacyGlyphs).length > 0) {
+            fonts[0].glyphs = legacyGlyphs;
+            const cSet = new Set(fonts[0].customChars);
+            for (const ch of sanitizeCustomChars(parsed.customChars)) {
+              if (!cSet.has(ch)) {
+                cSet.add(ch);
+                fonts[0].customChars.push(ch);
+              }
+            }
+            for (const ch of Object.keys(legacyGlyphs)) {
+              if (!BASE_SET.has(ch) && !cSet.has(ch)) {
+                cSet.add(ch);
+                fonts[0].customChars.push(ch);
+              }
+            }
           }
         }
+      } else {
+        // Legacy v1-v4 migration into fonts[0]
+        const glyphs = sanitizeGlyphMap(parsed.glyphs);
+        const customChars = sanitizeCustomChars(parsed.customChars);
+        const customSet = new Set(customChars);
+        for (const ch of Object.keys(glyphs)) {
+          if (!BASE_SET.has(ch) && !customSet.has(ch)) {
+            customSet.add(ch);
+            customChars.push(ch);
+          }
+        }
+        fonts = [{
+          id: 'font_1',
+          name: '我嘅字型 1',
+          glyphs,
+          customChars,
+          createdAt: Date.now()
+        }];
+        activeFontId = 'font_1';
+        migratedFromLegacy = true;
       }
 
-      return { glyphs, customChars, settings };
+      const state = {
+        version: 5,
+        activeFontId,
+        fonts,
+        glyphs: {},
+        customChars: [],
+        settings,
+        typedNote: typeof parsed.typedNote === 'string' ? parsed.typedNote : DEFAULT_TYPED_NOTE,
+        showTypedNote: typeof parsed.showTypedNote === 'boolean' ? parsed.showTypedNote : true,
+        boxes: sanitizeBoxes(parsed.boxes, settings)
+      };
+
+      syncActiveFontMirror(state);
+      if (migratedFromLegacy) {
+        saveState(state);
+      }
+      return state;
     } catch (err) {
       return fallback;
     }
@@ -145,10 +399,18 @@
 
   function saveState(state) {
     try {
+      syncActiveFontMirror(state);
       const payload = JSON.stringify({
+        version: 5,
+        activeFontId: state.activeFontId,
+        fonts: state.fonts,
+        // Keep top-level mirror of active font for v4 backward compatibility
         glyphs: state.glyphs,
         customChars: state.customChars,
-        settings: state.settings
+        settings: state.settings,
+        typedNote: typeof state.typedNote === 'string' ? state.typedNote : '',
+        showTypedNote: typeof state.showTypedNote === 'boolean' ? state.showTypedNote : true,
+        boxes: Array.isArray(state.boxes) ? state.boxes : []
       });
       localStorage.setItem(STORAGE_KEY, payload);
       return { ok: true, bytes: payload.length };
@@ -161,29 +423,53 @@
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
       return { valid: false, error: 'JSON 格式不正確' };
     }
-    if (!obj.glyphs || typeof obj.glyphs !== 'object' || Array.isArray(obj.glyphs)) {
-      return { valid: false, error: '缺少有效的 glyphs 資料' };
-    }
 
-    const glyphs = {};
-    let glyphCount = 0;
-    for (const [char, entry] of Object.entries(obj.glyphs)) {
-      if (typeof char !== 'string' || Array.from(char).length !== 1) continue;
-      if (!entry || typeof entry !== 'object') continue;
-      const strokes = normalizeStrokes(entry.strokes);
-      if (strokes.length === 0) continue;
-      glyphs[char] = {
-        strokes,
-        updatedAt: typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now()
-      };
-      if (typeof entry.penWidth === 'number' && Number.isFinite(entry.penWidth)) {
-        glyphs[char].penWidth = clamp(entry.penWidth, 2, 14);
+    const settings = obj.settings ? sanitizeSettings(obj.settings) : null;
+
+    if (Array.isArray(obj.fonts) && obj.fonts.length > 0) {
+      const fonts = [];
+      const usedIds = new Set();
+      let totalGlyphs = 0;
+      let totalCustom = 0;
+      for (let i = 0; i < obj.fonts.length; i++) {
+        const f = sanitizeFont(obj.fonts[i], i + 1);
+        if (usedIds.has(f.id)) f.id = `${f.id}_${i + 1}`;
+        usedIds.add(f.id);
+        totalGlyphs += Object.keys(f.glyphs).length;
+        totalCustom += f.customChars.length;
+        fonts.push(f);
       }
-      glyphCount++;
+      const activeFontId = typeof obj.activeFontId === 'string' && usedIds.has(obj.activeFontId)
+        ? obj.activeFontId
+        : fonts[0].id;
+      const activeFont = fonts.find((f) => f.id === activeFontId) || fonts[0];
+      const boxes = Array.isArray(obj.boxes) ? sanitizeBoxes(obj.boxes, settings || DEFAULT_SETTINGS) : null;
+
+      return {
+        valid: true,
+        data: {
+          isMultiFont: true,
+          fonts,
+          activeFontId,
+          glyphs: activeFont.glyphs,
+          customChars: activeFont.customChars,
+          totalGlyphs,
+          totalCustom,
+          settings,
+          typedNote: typeof obj.typedNote === 'string' ? obj.typedNote : null,
+          showTypedNote: typeof obj.showTypedNote === 'boolean' ? obj.showTypedNote : null,
+          boxes
+        }
+      };
     }
 
+    if (!obj.glyphs || typeof obj.glyphs !== 'object' || Array.isArray(obj.glyphs)) {
+      return { valid: false, error: '缺少有效的 glyphs 或 fonts 資料' };
+    }
+
+    const glyphs = sanitizeGlyphMap(obj.glyphs);
+    const glyphCount = Object.keys(glyphs).length;
     const customChars = sanitizeCustomChars(obj.customChars);
-    // Also register any non-base glyph characters into customChars so they stay reachable
     const customSet = new Set(customChars);
     for (const ch of Object.keys(glyphs)) {
       if (!BASE_SET.has(ch) && !customSet.has(ch)) {
@@ -199,9 +485,17 @@
     return {
       valid: true,
       data: {
+        isMultiFont: false,
+        fonts: null,
+        activeFontId: null,
         glyphs,
         customChars,
-        settings: obj.settings ? sanitizeSettings(obj.settings) : null
+        totalGlyphs: glyphCount,
+        totalCustom: customChars.length,
+        settings,
+        typedNote: null,
+        showTypedNote: null,
+        boxes: null
       }
     };
   }
@@ -225,8 +519,9 @@
     }
   }
 
-  function getAllChars(state) {
-    return [...BASE_CHARS, ...(state.customChars || [])];
+  function getAllChars(state, font) {
+    const target = font || getActiveFont(state) || state || {};
+    return [...LOWER, ...UPPER, ...DIGITS, ...PUNCT, ...(target.customChars || [])];
   }
 
   function computeGlyphMetrics(strokes) {
@@ -1012,9 +1307,21 @@
     PUNCT,
     BASE_CHARS,
     BASE_SET,
+    GROUPS,
+    DEFAULT_TYPED_NOTE,
     DEFAULT_SETTINGS,
+    createEmptyFont,
+    createEmptyState,
     loadState,
     saveState,
+    syncActiveFontMirror,
+    getActiveFont,
+    getFontById,
+    setActiveFont,
+    createFont,
+    renameFont,
+    deleteFont,
+    sanitizeBoxes,
     normalizeStrokes,
     validateImportData,
     getCategory,
