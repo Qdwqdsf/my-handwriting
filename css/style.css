@@ -486,6 +486,11 @@ body {
   background-color: #FCFDFB;
 }
 
+.glyph-cell.is-truncated {
+  border-color: var(--warn-border);
+  background-color: #FFFDF6;
+}
+
 .glyph-cell-guide {
   font-size: 2.1rem;
   font-weight: 500;
@@ -500,8 +505,8 @@ body {
 }
 
 .glyph-cell-svg {
-  width: 68px;
-  height: 68px;
+  width: 80px;
+  height: 80px;
   display: block;
   pointer-events: none;
 }
@@ -530,6 +535,22 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.glyph-cell-rewrite-badge {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  padding: 2px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  color: var(--warn-text);
+  font-size: 0.64rem;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  z-index: 2;
 }
 
 .glyph-cell-custom-tag {
@@ -675,6 +696,7 @@ body {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
   cursor: crosshair;
 }
 
@@ -1141,6 +1163,18 @@ input[type="range"] {
   font-weight: 700;
 }
 
+.app-footer {
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+  padding: 4px 8px 8px;
+}
+
+.app-footer-version {
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
 /* Modal & Toast */
 .modal-backdrop {
   position: fixed;
@@ -1280,8 +1314,8 @@ input[type="range"] {
   }
 
   .glyph-cell-svg {
-    width: 56px;
-    height: 56px;
+    width: 66px;
+    height: 66px;
   }
 
   .settings-grid {
