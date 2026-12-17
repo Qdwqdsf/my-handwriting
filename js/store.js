@@ -17,7 +17,10 @@
     lineHeight: 1.85,
     inkColor: '#1B498A',
     paperStyle: 'lined',
-    showMargin: true
+    showMargin: true,
+    penOnly: false,
+    penDetected: false,
+    inferStyle: true
   };
 
   function createEmptyState() {
@@ -94,6 +97,15 @@
     if (typeof raw.showMargin === 'boolean') {
       s.showMargin = raw.showMargin;
     }
+    if (typeof raw.penOnly === 'boolean') {
+      s.penOnly = raw.penOnly;
+    }
+    if (typeof raw.penDetected === 'boolean') {
+      s.penDetected = raw.penDetected;
+    }
+    if (typeof raw.inferStyle === 'boolean') {
+      s.inferStyle = raw.inferStyle;
+    }
     return s;
   }
 
@@ -119,6 +131,9 @@
             strokes,
             updatedAt: typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now()
           };
+          if (typeof entry.penWidth === 'number' && Number.isFinite(entry.penWidth)) {
+            glyphs[char].penWidth = clamp(entry.penWidth, 2, 14);
+          }
         }
       }
 
@@ -161,6 +176,9 @@
         strokes,
         updatedAt: typeof entry.updatedAt === 'number' ? entry.updatedAt : Date.now()
       };
+      if (typeof entry.penWidth === 'number' && Number.isFinite(entry.penWidth)) {
+        glyphs[char].penWidth = clamp(entry.penWidth, 2, 14);
+      }
       glyphCount++;
     }
 
@@ -333,7 +351,364 @@
     return `<svg class="glyph-cell-svg" viewBox="0 0 100 100" aria-hidden="true">${parts.join('')}</svg>`;
   }
 
+  const ASCENDER_LOWER = new Set(['b', 'd', 'f', 'h', 'k', 'l', 't']);
+  const DESCENDER_LOWER = new Set(['g', 'j', 'p', 'q', 'y']);
+  const XHEIGHT_LOWER = new Set(['a', 'c', 'e', 'm', 'n', 'o', 'r', 's', 'u', 'v', 'w', 'x', 'z']);
+  const NARROW_CHARS = new Set(['I', 'i', 'l', 'j', '1', '!', '|', 't', 'f', 'r']);
+  const WIDE_CHARS = new Set(['M', 'W', 'm', 'w']);
+  const PUNCT_SET = new Set(PUNCT);
+
+  function isCJKChar(ch) {
+    const code = ch.codePointAt(0) || 0;
+    return (
+      (code >= 0x4e00 && code <= 0x9fff) ||
+      (code >= 0x3400 && code <= 0x4dbf) ||
+      (code >= 0x3000 && code <= 0x303f) ||
+      (code >= 0xff00 && code <= 0xffef)
+    );
+  }
+
+  function splitMonotonicYRuns(stroke) {
+    if (!Array.isArray(stroke) || stroke.length < 2) return [];
+    const runs = [];
+    let current = [stroke[0]];
+    let dir = 0; // 1 = down, -1 = up
+    let extremumY = stroke[0].y;
+
+    for (let i = 1; i < stroke.length; i++) {
+      const pt = stroke[i];
+      const prev = current[current.length - 1];
+      const dy = pt.y - prev.y;
+
+      if (dir === 0) {
+        current.push(pt);
+        if (Math.abs(pt.y - current[0].y) >= 0.03) {
+          dir = pt.y > current[0].y ? 1 : -1;
+          extremumY = pt.y;
+        }
+        continue;
+      }
+
+      if (dir === 1) {
+        if (pt.y > extremumY) extremumY = pt.y;
+        if (pt.y < extremumY - 0.03 && dy < 0) {
+          if (current.length >= 2) runs.push(current);
+          current = [prev, pt];
+          dir = -1;
+          extremumY = pt.y;
+        } else {
+          current.push(pt);
+        }
+      } else {
+        if (pt.y < extremumY) extremumY = pt.y;
+        if (pt.y > extremumY + 0.03 && dy > 0) {
+          if (current.length >= 2) runs.push(current);
+          current = [prev, pt];
+          dir = 1;
+          extremumY = pt.y;
+        } else {
+          current.push(pt);
+        }
+      }
+    }
+
+    if (current.length >= 2) runs.push(current);
+    return runs;
+  }
+
+  function computeStrokeLength(stroke) {
+    let total = 0;
+    for (let i = 1; i < stroke.length; i++) {
+      const dx = stroke[i].x - stroke[i - 1].x;
+      const dy = stroke[i].y - stroke[i - 1].y;
+      total += Math.hypot(dx, dy);
+    }
+    return total;
+  }
+
+  function computeStyleProfile(glyphs, options) {
+    const opts = options || {};
+    const defaultPenWidth = typeof opts.penWidth === 'number' && Number.isFinite(opts.penWidth)
+      ? clamp(opts.penWidth, 2, 14)
+      : DEFAULT_SETTINGS.penWidth;
+
+    const entries = [];
+    if (glyphs && typeof glyphs === 'object') {
+      for (const [char, entry] of Object.entries(glyphs)) {
+        if (entry && Array.isArray(entry.strokes) && entry.strokes.length > 0) {
+          entries.push({ char, entry });
+        }
+      }
+    }
+
+    const glyphCount = entries.length;
+    const ready = glyphCount >= 3;
+
+    let slantSum = 0;
+    let slantWeight = 0;
+
+    let pressureSum = 0;
+    let pressureCount = 0;
+    let penWidthSum = 0;
+    let penWidthCount = 0;
+
+    let actualHSum = 0;
+    let actualHCount = 0;
+    let heightRatioSum = 0;
+    let heightRatioCount = 0;
+
+    let rawWHSum = 0;
+    let whCount = 0;
+    let relWSum = 0;
+    let relWCount = 0;
+
+    let capHSum = 0;
+    let capCount = 0;
+    let xHSum = 0;
+    let xCount = 0;
+
+    const baseOffsets = [];
+
+    let angleSum = 0;
+    let angleCount = 0;
+
+    for (const { char, entry } of entries) {
+      const strokes = entry.strokes;
+      const b = computeGlyphBounds(strokes);
+      const w = Math.max(0, b.maxX - b.minX);
+      const h = Math.max(0, b.maxY - b.minY);
+      const isPunct = PUNCT_SET.has(char);
+      const cjk = isCJKChar(char);
+
+      const entryPen = typeof entry.penWidth === 'number' && Number.isFinite(entry.penWidth)
+        ? clamp(entry.penWidth, 2, 14)
+        : defaultPenWidth;
+      penWidthSum += entryPen;
+      penWidthCount++;
+
+      for (const stroke of strokes) {
+        if (!Array.isArray(stroke) || stroke.length === 0) continue;
+        for (const pt of stroke) {
+          const p = typeof pt.p === 'number' && Number.isFinite(pt.p) ? clamp(pt.p, 0.1, 1) : 0.5;
+          pressureSum += p;
+          pressureCount++;
+        }
+
+        // 1. Slant via monotonic-y runs on non-trivial strokes
+        if (computeStrokeLength(stroke) >= 0.08) {
+          const runs = splitMonotonicYRuns(stroke);
+          for (const run of runs) {
+            let minY = run[0].y;
+            let maxY = run[0].y;
+            for (const pt of run) {
+              if (pt.y < minY) minY = pt.y;
+              if (pt.y > maxY) maxY = pt.y;
+            }
+            const dySpan = Math.max(Math.abs(run[run.length - 1].y - run[0].y), maxY - minY);
+            if (dySpan < 0.12) continue;
+
+            let sumX = 0;
+            let sumY = 0;
+            for (const pt of run) {
+              sumX += pt.x;
+              sumY += pt.y;
+            }
+            const meanX = sumX / run.length;
+            const meanY = sumY / run.length;
+
+            let varY = 0;
+            let covYX = 0;
+            for (const pt of run) {
+              const dy = pt.y - meanY;
+              varY += dy * dy;
+              covYX += dy * (pt.x - meanX);
+            }
+            if (varY < 1e-6) continue;
+
+            const slopeXonY = covYX / varY;
+            if (Math.abs(slopeXonY) > 1.25) continue;
+
+            const lean = -slopeXonY;
+            const weight = dySpan * dySpan;
+            slantSum += weight * lean;
+            slantWeight += weight;
+          }
+        }
+
+        // 6. Curvature / turning angles along stroke triples
+        for (let i = 1; i < stroke.length - 1; i++) {
+          const p0 = stroke[i - 1];
+          const p1 = stroke[i];
+          const p2 = stroke[i + 1];
+          const vx1 = p1.x - p0.x;
+          const vy1 = p1.y - p0.y;
+          const vx2 = p2.x - p1.x;
+          const vy2 = p2.y - p1.y;
+          const len1 = Math.hypot(vx1, vy1);
+          const len2 = Math.hypot(vx2, vy2);
+          if (len1 >= 0.015 && len2 >= 0.015) {
+            const dot = clamp((vx1 * vx2 + vy1 * vy2) / (len1 * len2), -1, 1);
+            angleSum += Math.acos(dot);
+            angleCount++;
+          }
+        }
+      }
+
+      if (!isPunct && h >= 0.10) {
+        let expectedH = 0.34;
+        if (UPPER.includes(char) || DIGITS.includes(char) || cjk || ASCENDER_LOWER.has(char)) {
+          expectedH = 0.56;
+        } else if (DESCENDER_LOWER.has(char)) {
+          expectedH = 0.48;
+        }
+        actualHSum += h;
+        actualHCount++;
+        heightRatioSum += h / expectedH;
+        heightRatioCount++;
+      }
+
+      if (UPPER.includes(char) && h >= 0.10) {
+        capHSum += h;
+        capCount++;
+      } else if (XHEIGHT_LOWER.has(char) && h >= 0.08) {
+        xHSum += h;
+        xCount++;
+      }
+
+      if (!isPunct && !DESCENDER_LOWER.has(char)) {
+        baseOffsets.push(b.maxY - 0.78);
+      }
+    }
+
+    const rawSlantDeg = slantWeight > 0 ? Math.atan(slantSum / slantWeight) * (180 / Math.PI) : 0;
+    const slantDeg = Math.round(clamp(rawSlantDeg, -25, 25) * 10) / 10;
+
+    // De-shear horizontal width by detected slant so slanted glyphs aren't misread as wide
+    const tanSlant = Math.tan((slantDeg * Math.PI) / 180);
+    for (const { char, entry } of entries) {
+      const isPunct = PUNCT_SET.has(char);
+      if (isPunct || NARROW_CHARS.has(char)) continue;
+      const b = computeGlyphBounds(entry.strokes);
+      const h = Math.max(0, b.maxY - b.minY);
+      if (h < 0.12) continue;
+      let minDX = Infinity;
+      let maxDX = -Infinity;
+      for (const stroke of entry.strokes) {
+        for (const pt of stroke) {
+          const dx = pt.x - (0.78 - pt.y) * tanSlant;
+          if (dx < minDX) minDX = dx;
+          if (dx > maxDX) maxDX = dx;
+        }
+      }
+      const w = Math.max(0, maxDX - minDX);
+      if (w < 0.04) continue;
+      const cjk = isCJKChar(char);
+      let expectedRatio = 0.72;
+      if (WIDE_CHARS.has(char)) {
+        expectedRatio = 1.05;
+      } else if (cjk) {
+        expectedRatio = 0.95;
+      } else if (XHEIGHT_LOWER.has(char)) {
+        expectedRatio = 0.90;
+      } else if (ASCENDER_LOWER.has(char) || DESCENDER_LOWER.has(char)) {
+        expectedRatio = 0.62;
+      }
+      const actualRatio = w / h;
+      rawWHSum += actualRatio;
+      whCount++;
+      relWSum += actualRatio / expectedRatio;
+      relWCount++;
+    }
+
+    const meanPressure = pressureCount > 0 ? pressureSum / pressureCount : 0.55;
+    const avgPenWidth = penWidthCount > 0 ? penWidthSum / penWidthCount : defaultPenWidth;
+    const meanGlyphHeight = actualHCount > 0 ? actualHSum / actualHCount : 0.45;
+    const heightScale = heightRatioCount > 0 ? clamp(heightRatioSum / heightRatioCount, 0.65, 1.45) : 1.0;
+
+    const normStrokeW = (avgPenWidth / 340) * (0.52 + 0.88 * meanPressure);
+    const strokeWidthRatio = round4(normStrokeW / Math.max(0.18, meanGlyphHeight));
+    const thicknessFactor = Math.round(
+      clamp(((avgPenWidth / 5) * (0.52 + 0.88 * meanPressure)) / Math.pow(heightScale, 0.35), 0.55, 1.95) * 100
+    ) / 100;
+
+    const widthHeightRatio = Math.round((whCount > 0 ? rawWHSum / whCount : 0.75) * 100) / 100;
+    const scaleX = Math.round(clamp(relWCount > 0 ? relWSum / relWCount : 1.0, 0.72, 1.32) * 100) / 100;
+    const scaleY = Math.round(clamp(heightScale, 0.78, 1.25) * 100) / 100;
+
+    const capH = capCount > 0 ? capHSum / capCount : 0;
+    const xH = xCount > 0 ? xHSum / xCount : 0;
+    const capToXRatio = capCount > 0 && xCount > 0
+      ? Math.round(clamp(capH / Math.max(0.12, xH), 1.1, 2.4) * 100) / 100
+      : 1.65;
+    const upperScaleY = Math.round(clamp(capCount > 0 ? capH / 0.56 : scaleY, 0.78, 1.25) * 100) / 100;
+    const lowerScaleY = Math.round(clamp(xCount > 0 ? xH / 0.34 : scaleY, 0.78, 1.25) * 100) / 100;
+
+    let meanBaseOffset = 0;
+    let baselineStd = 0;
+    if (baseOffsets.length > 0) {
+      meanBaseOffset = baseOffsets.reduce((a, b) => a + b, 0) / baseOffsets.length;
+      const variance = baseOffsets.reduce((acc, v) => acc + (v - meanBaseOffset) * (v - meanBaseOffset), 0) / baseOffsets.length;
+      baselineStd = Math.sqrt(variance);
+    }
+    const baselineOffset = round4(clamp(meanBaseOffset, -0.12, 0.12));
+
+    const curvature = Math.round((angleCount > 0 ? angleSum / angleCount : 0.28) * 1000) / 1000;
+    const rotationJitterDeg = Math.round(clamp(0.75 + curvature * 2.2 + baselineStd * 16, 0.6, 3.8) * 100) / 100;
+    const baselineJitterPx = Math.round(clamp(0.95 + baselineStd * 20 + curvature * 0.8, 0.8, 3.2) * 100) / 100;
+
+    const summaryLines = [];
+    if (!ready) {
+      summaryLines.push('寫多幾隻字，推測會更準');
+    } else {
+      if (slantDeg >= 2.5) {
+        summaryLines.push(`向右斜 ${Math.round(slantDeg)}°`);
+      } else if (slantDeg <= -2.5) {
+        summaryLines.push(`向左斜 ${Math.round(Math.abs(slantDeg))}°`);
+      } else {
+        summaryLines.push('字體端正');
+      }
+
+      if (thicknessFactor >= 1.14) {
+        summaryLines.push('筆畫偏粗');
+      } else if (thicknessFactor <= 0.86) {
+        summaryLines.push('筆畫偏幼');
+      } else {
+        summaryLines.push('筆畫適中');
+      }
+
+      if (scaleX <= 0.88) {
+        summaryLines.push('字形偏窄');
+      } else if (scaleX >= 1.12) {
+        summaryLines.push('字形偏闊');
+      } else {
+        summaryLines.push('字寬適中');
+      }
+    }
+
+    return {
+      glyphCount,
+      ready,
+      slantDeg,
+      meanPressure: round4(meanPressure),
+      avgPenWidth: Math.round(avgPenWidth * 10) / 10,
+      strokeWidthRatio,
+      thicknessFactor,
+      widthHeightRatio,
+      scaleX,
+      scaleY,
+      capToXRatio,
+      upperScaleY,
+      lowerScaleY,
+      baselineOffset,
+      curvature,
+      rotationJitterDeg,
+      baselineJitterPx,
+      summaryLines
+    };
+  }
+
   window.HW = window.HW || {};
+  window.HW.computeStyleProfile = computeStyleProfile;
   window.HW.Store = {
     STORAGE_KEY,
     UPPER,
@@ -351,6 +726,7 @@
     getCategoryLabel,
     getAllChars,
     computeGlyphBounds,
+    computeStyleProfile,
     drawStrokesCanvas,
     strokesToSvgHtml
   };
