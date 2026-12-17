@@ -712,6 +712,10 @@
     let capCount = 0;
     let xHSum = 0;
     let xCount = 0;
+    let rawCapHSum = 0;
+    let rawCapCount = 0;
+    let rawXHSum = 0;
+    let rawXCount = 0;
 
     const baseOffsets = [];
 
@@ -850,9 +854,17 @@
       if (UPPER.includes(char) && h >= 0.10) {
         capHSum += h;
         capCount++;
+        if (rawH >= 0.16) {
+          rawCapHSum += rawH;
+          rawCapCount++;
+        }
       } else if (XHEIGHT_LOWER.has(char) && h >= 0.08) {
         xHSum += h;
         xCount++;
+        if (rawH >= 0.10) {
+          rawXHSum += rawH;
+          rawXCount++;
+        }
       }
 
       if (!isPunct && !DESCENDER_LOWER.has(char) && rawH >= 0.25) {
@@ -918,9 +930,11 @@
 
     const capH = capCount > 0 ? capHSum / capCount : 0;
     const xH = xCount > 0 ? xHSum / xCount : 0;
-    const capToXRatio = capCount > 0 && xCount > 0
-      ? Math.round(clamp(capH / Math.max(0.12, xH), 1.1, 2.4) * 100) / 100
-      : 1.56;
+    const capToXRatio = rawCapCount > 0 && rawXCount > 0
+      ? Math.round(clamp((rawCapHSum / rawCapCount) / Math.max(0.08, rawXHSum / rawXCount), 1.15, 2.2) * 100) / 100
+      : (capCount > 0 && xCount > 0
+        ? Math.round(clamp(capH / Math.max(0.12, xH), 1.1, 2.4) * 100) / 100
+        : 1.56);
     const upperScaleY = Math.round(clamp(capCount > 0 ? capH / 0.68 : scaleY, 0.92, 1.08) * 100) / 100;
     const lowerScaleY = Math.round(clamp(xCount > 0 ? xH / 0.435 : scaleY, 0.92, 1.08) * 100) / 100;
 
@@ -939,7 +953,7 @@
 
     const summaryLines = [];
     if (!ready) {
-      summaryLines.push('寫多幾隻字，推測會更準');
+      summaryLines.push('寫多幾隻字，生成會更準');
     } else {
       if (slantDeg >= 2.5) {
         summaryLines.push(`向右斜 ${Math.round(slantDeg)}°`);
