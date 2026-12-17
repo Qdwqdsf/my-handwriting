@@ -229,37 +229,258 @@
     return [...BASE_CHARS, ...(state.customChars || [])];
   }
 
-  function computeGlyphBounds(strokes) {
+  function computeGlyphMetrics(strokes) {
     if (!Array.isArray(strokes) || strokes.length === 0) {
-      return { minX: 0.25, maxX: 0.75, minY: 0.22, maxY: 0.78 };
+      return {
+        minX: 0.25,
+        maxX: 0.75,
+        minY: 0.22,
+        maxY: 0.78,
+        width: 0.5,
+        height: 0.56,
+        maxDim: 0.56,
+        pathLength: 0,
+        pointCount: 0,
+        strokeCount: 0,
+        isEmpty: true
+      };
     }
+
     let minX = 1;
     let maxX = 0;
     let minY = 1;
     let maxY = 0;
-    let count = 0;
+    let pointCount = 0;
+    let strokeCount = 0;
+    let pathLength = 0;
 
     for (const stroke of strokes) {
-      for (const pt of stroke) {
+      if (!Array.isArray(stroke) || stroke.length === 0) continue;
+      strokeCount++;
+      for (let i = 0; i < stroke.length; i++) {
+        const pt = stroke[i];
         if (pt.x < minX) minX = pt.x;
         if (pt.x > maxX) maxX = pt.x;
         if (pt.y < minY) minY = pt.y;
         if (pt.y > maxY) maxY = pt.y;
-        count++;
+        pointCount++;
+        if (i > 0) {
+          const prev = stroke[i - 1];
+          pathLength += Math.hypot(pt.x - prev.x, pt.y - prev.y);
+        }
       }
     }
 
-    if (count === 0) {
-      return { minX: 0.25, maxX: 0.75, minY: 0.22, maxY: 0.78 };
+    if (pointCount === 0) {
+      return {
+        minX: 0.25,
+        maxX: 0.75,
+        minY: 0.22,
+        maxY: 0.78,
+        width: 0.5,
+        height: 0.56,
+        maxDim: 0.56,
+        pathLength: 0,
+        pointCount: 0,
+        strokeCount: 0,
+        isEmpty: true
+      };
     }
-    return { minX, maxX, minY, maxY };
+
+    const width = Math.max(0, maxX - minX);
+    const height = Math.max(0, maxY - minY);
+    return {
+      minX,
+      maxX,
+      minY,
+      maxY,
+      width,
+      height,
+      maxDim: Math.max(width, height),
+      pathLength,
+      pointCount,
+      strokeCount,
+      isEmpty: false
+    };
+  }
+
+  function computeGlyphBounds(strokes) {
+    const m = computeGlyphMetrics(strokes);
+    return { minX: m.minX, maxX: m.maxX, minY: m.minY, maxY: m.maxY };
+  }
+
+  function isTruncatedGlyph(strokes) {
+    const m = computeGlyphMetrics(strokes);
+    return !m.isEmpty && m.maxDim < 0.10 && m.pathLength < 0.30;
+  }
+
+  function getCharFitSpec(char, mode) {
+    const isGrid = mode !== 'notes';
+    const baseY = isGrid ? 0.82 : 0.78;
+    const capH = isGrid ? 0.70 : 0.68;
+    const maxW = isGrid ? 0.84 : 1.15;
+
+    if (!char || UPPER.includes(char) || DIGITS.includes(char)) {
+      return { targetH: capH, targetBottom: baseY, alignV: 'bottom', maxW };
+    }
+
+    if (ASCENDER_LOWER.has(char)) {
+      return {
+        targetH: char === 't' ? capH * 0.86 : capH * 0.96,
+        targetBottom: baseY,
+        alignV: 'bottom',
+        maxW
+      };
+    }
+
+    if (DESCENDER_LOWER.has(char)) {
+      return {
+        targetH: char === 'j' ? capH * 1.0 : capH * 0.92,
+        targetBottom: Math.min(0.97, baseY + capH * 0.30),
+        alignV: 'bottom',
+        maxW
+      };
+    }
+
+    if (char === 'i') {
+      return { targetH: capH * 0.82, targetBottom: baseY, alignV: 'bottom', maxW };
+    }
+
+    if (XHEIGHT_LOWER.has(char)) {
+      return { targetH: capH * 0.64, targetBottom: baseY, alignV: 'bottom', maxW };
+    }
+
+    if (PUNCT_SET.has(char)) {
+      if (char === '.') {
+        return { targetH: capH * 0.20, targetBottom: baseY, alignV: 'bottom', maxW: capH * 0.25 };
+      }
+      if (char === ',') {
+        return { targetH: capH * 0.28, targetBottom: Math.min(0.95, baseY + capH * 0.10), alignV: 'bottom', maxW: capH * 0.30 };
+      }
+      if (char === "'" || char === '"') {
+        return { targetH: capH * 0.30, targetTop: Math.max(0.06, baseY - capH), alignV: 'top', maxW: capH * 0.45 };
+      }
+      if (char === '-') {
+        return { targetH: capH * 0.18, centerY: baseY - capH * 0.34, alignV: 'middle', maxW: capH * 0.50, fitByMaxDim: true };
+      }
+      if (char === '+' || char === '=') {
+        return { targetH: capH * 0.52, centerY: baseY - capH * 0.34, alignV: 'middle', maxW: capH * 0.60 };
+      }
+      if (char === ':' || char === ';') {
+        return {
+          targetH: capH * 0.55,
+          targetBottom: char === ';' ? Math.min(0.94, baseY + capH * 0.08) : baseY,
+          alignV: 'bottom',
+          maxW: capH * 0.40
+        };
+      }
+      return { targetH: capH * 0.92, targetBottom: baseY, alignV: 'bottom', maxW };
+    }
+
+    // CJK or custom characters
+    return {
+      targetH: capH * 1.02,
+      targetBottom: Math.min(0.94, baseY + capH * 0.05),
+      alignV: 'bottom',
+      maxW: Math.min(isGrid ? 0.86 : 1.05, capH * 1.12)
+    };
+  }
+
+  function computeFitTransform(strokes, char, boxX, boxY, boxW, boxH, opts) {
+    const m = computeGlyphMetrics(strokes);
+    const options = opts || {};
+    const mode = options.mode || 'grid';
+    const alignX = options.alignX || 'center';
+    const spec = getCharFitSpec(char || 'A', mode);
+
+    const MIN_SCALE = 0.45;
+    const MAX_UPSCALE = 6.5;
+
+    let scale = 1.0;
+    if (m.maxDim < 0.012) {
+      scale = 1.0;
+    } else if (spec.fitByMaxDim) {
+      if (m.width > m.height * 2) {
+        scale = clamp(spec.maxW / Math.max(m.width, 0.001), MIN_SCALE, MAX_UPSCALE);
+      } else {
+        const sX = spec.maxW / Math.max(m.width, 0.001);
+        const sY = spec.targetH / Math.max(m.height, 0.001);
+        scale = clamp(Math.min(sX, sY), MIN_SCALE, MAX_UPSCALE);
+      }
+    } else {
+      const scaleY = m.height > 0.005 ? spec.targetH / m.height : MAX_UPSCALE;
+      const scaleX = m.width > 0.005 ? spec.maxW / m.width : MAX_UPSCALE;
+      scale = clamp(Math.min(scaleX, scaleY), MIN_SCALE, MAX_UPSCALE);
+    }
+
+    const normW = m.width * scale;
+    const normH = m.height * scale;
+
+    let drawTop;
+    if (spec.alignV === 'top') {
+      drawTop = spec.targetTop;
+    } else if (spec.alignV === 'middle') {
+      drawTop = spec.centerY - normH / 2;
+    } else {
+      drawTop = spec.targetBottom - normH;
+    }
+
+    if (mode !== 'notes') {
+      if (drawTop < 0.06) drawTop = 0.06;
+      if (drawTop + normH > 0.94) drawTop = Math.max(0.06, 0.94 - normH);
+    } else {
+      if (drawTop < -0.15) drawTop = -0.15;
+      if (drawTop + normH > 1.15) drawTop = Math.max(-0.15, 1.15 - normH);
+    }
+
+    const drawLeft = alignX === 'left' ? 0 : (1 - normW) / 2;
+    const strokeScale = clamp(Math.pow(scale, 0.12), 0.85, 1.25);
+
+    const mapX = (x) => boxX + (drawLeft + (x - m.minX) * scale) * boxW;
+    const mapY = (y) => boxY + (drawTop + (y - m.minY) * scale) * boxH;
+
+    return {
+      scale,
+      strokeScale,
+      drawLeft,
+      drawTop,
+      normW,
+      normH,
+      fittedWidth: normW * boxW,
+      fittedHeight: normH * boxH,
+      drawMinX: boxX + drawLeft * boxW,
+      drawMaxX: boxX + (drawLeft + normW) * boxW,
+      drawMinY: boxY + drawTop * boxH,
+      drawMaxY: boxY + (drawTop + normH) * boxH,
+      mapX,
+      mapY,
+      metrics: m
+    };
   }
 
   function drawStrokesCanvas(ctx, strokes, boxX, boxY, boxW, boxH, options) {
     if (!Array.isArray(strokes) || strokes.length === 0) return;
     const opts = options || {};
     const color = opts.color || '#1E3A5F';
-    const baseWidth = typeof opts.baseWidth === 'number' ? opts.baseWidth : 4;
+    const rawBaseWidth = typeof opts.baseWidth === 'number' ? opts.baseWidth : 4;
+    const useFit = Boolean(opts.fit);
+
+    let mapX;
+    let mapY;
+    let baseWidth = rawBaseWidth;
+
+    if (useFit) {
+      const tf = computeFitTransform(strokes, opts.char, boxX, boxY, boxW, boxH, {
+        mode: opts.fitMode || 'grid',
+        alignX: opts.alignX || 'center'
+      });
+      mapX = tf.mapX;
+      mapY = tf.mapY;
+      baseWidth = Math.max(opts.minWidth || 1.3, rawBaseWidth * tf.strokeScale);
+    } else {
+      mapX = (x) => boxX + x * boxW;
+      mapY = (y) => boxY + y * boxH;
+    }
 
     ctx.save();
     ctx.lineCap = 'round';
@@ -272,8 +493,8 @@
 
       if (stroke.length === 1) {
         const pt = stroke[0];
-        const px = boxX + pt.x * boxW;
-        const py = boxY + pt.y * boxH;
+        const px = mapX(pt.x);
+        const py = mapY(pt.y);
         const r = Math.max(0.8, (baseWidth * (0.55 + 0.85 * (pt.p || 0.5))) / 2);
         ctx.beginPath();
         ctx.arc(px, py, r, 0, Math.PI * 2);
@@ -282,16 +503,16 @@
       }
 
       // Draw variable-width smooth quadratic segments using midpoints
-      let prevMidX = boxX + stroke[0].x * boxW;
-      let prevMidY = boxY + stroke[0].y * boxH;
+      let prevMidX = mapX(stroke[0].x);
+      let prevMidY = mapY(stroke[0].y);
 
       for (let i = 1; i < stroke.length; i++) {
         const curr = stroke[i];
         const prev = stroke[i - 1];
-        const cx = boxX + prev.x * boxW;
-        const cy = boxY + prev.y * boxH;
-        const nx = boxX + curr.x * boxW;
-        const ny = boxY + curr.y * boxH;
+        const cx = mapX(prev.x);
+        const cy = mapY(prev.y);
+        const nx = mapX(curr.x);
+        const ny = mapY(curr.y);
 
         const isLast = i === stroke.length - 1;
         const midX = isLast ? nx : (cx + nx) / 2;
@@ -312,31 +533,56 @@
     ctx.restore();
   }
 
-  function strokesToSvgHtml(strokes, inkColor) {
+  function strokesToSvgHtml(strokes, inkColor, options) {
     const color = inkColor || '#1E3A5F';
     if (!Array.isArray(strokes) || strokes.length === 0) return '';
+    const opts = options || {};
+    const useFit = opts.fit !== false;
+
+    let mapX;
+    let mapY;
+    let strokeW = 5.2;
+    let dotR = 2.8;
+
+    if (useFit) {
+      const tf = computeFitTransform(strokes, opts.char || 'A', 0, 0, 100, 100, {
+        mode: 'grid',
+        alignX: 'center'
+      });
+      mapX = tf.mapX;
+      mapY = tf.mapY;
+      const penFactor = typeof opts.penWidth === 'number' && Number.isFinite(opts.penWidth)
+        ? clamp(opts.penWidth / 5, 0.68, 1.55)
+        : 1;
+      const cjkFactor = opts.char && isCJKChar(opts.char) ? 0.82 : 1;
+      strokeW = clamp(4.6 * penFactor * cjkFactor * tf.strokeScale, 2.8, 7.8);
+      dotR = Math.max(1.8, strokeW / 2);
+    } else {
+      mapX = (x) => x * 100;
+      mapY = (y) => y * 100;
+    }
 
     const parts = [];
     for (const stroke of strokes) {
       if (!Array.isArray(stroke) || stroke.length === 0) continue;
       if (stroke.length === 1) {
-        const x = (stroke[0].x * 100).toFixed(2);
-        const y = (stroke[0].y * 100).toFixed(2);
-        parts.push(`<circle cx="${x}" cy="${y}" r="2.8" fill="${color}" />`);
+        const x = mapX(stroke[0].x).toFixed(2);
+        const y = mapY(stroke[0].y).toFixed(2);
+        parts.push(`<circle cx="${x}" cy="${y}" r="${dotR.toFixed(2)}" fill="${color}" />`);
         continue;
       }
 
-      const p0x = (stroke[0].x * 100).toFixed(2);
-      const p0y = (stroke[0].y * 100).toFixed(2);
+      const p0x = mapX(stroke[0].x).toFixed(2);
+      const p0y = mapY(stroke[0].y).toFixed(2);
       let d = `M ${p0x} ${p0y}`;
 
       for (let i = 1; i < stroke.length; i++) {
         const prev = stroke[i - 1];
         const curr = stroke[i];
-        const cx = prev.x * 100;
-        const cy = prev.y * 100;
-        const nx = curr.x * 100;
-        const ny = curr.y * 100;
+        const cx = mapX(prev.x);
+        const cy = mapY(prev.y);
+        const nx = mapX(curr.x);
+        const ny = mapY(curr.y);
         const isLast = i === stroke.length - 1;
         const mx = isLast ? nx : (cx + nx) / 2;
         const my = isLast ? ny : (cy + ny) / 2;
@@ -344,7 +590,7 @@
       }
 
       parts.push(
-        `<path d="${d}" fill="none" stroke="${color}" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round" />`
+        `<path d="${d}" fill="none" stroke="${color}" stroke-width="${strokeW.toFixed(2)}" stroke-linecap="round" stroke-linejoin="round" />`
       );
     }
 
@@ -472,29 +718,63 @@
     let angleSum = 0;
     let angleCount = 0;
 
-    for (const { char, entry } of entries) {
-      const strokes = entry.strokes;
-      const b = computeGlyphBounds(strokes);
-      const w = Math.max(0, b.maxX - b.minX);
-      const h = Math.max(0, b.maxY - b.minY);
-      const isPunct = PUNCT_SET.has(char);
-      const cjk = isCJKChar(char);
+    const validGeomEntries = [];
+    for (const item of entries) {
+      const m = computeGlyphMetrics(item.entry.strokes);
+      if (m.maxDim >= 0.02 && !isTruncatedGlyph(item.entry.strokes)) {
+        validGeomEntries.push(item);
+      }
+    }
+    const geomEntries = validGeomEntries.length > 0
+      ? validGeomEntries
+      : entries.filter((item) => computeGlyphMetrics(item.entry.strokes).maxDim >= 0.02);
 
+    const fittedMap = new Map();
+    for (const { char, entry } of entries) {
+      const tf = computeFitTransform(entry.strokes, char, 0, 0, 1, 1, {
+        mode: 'notes',
+        alignX: 'center'
+      });
+      const fittedStrokes = entry.strokes.map((stroke) =>
+        stroke.map((pt) => ({
+          x: tf.mapX(pt.x),
+          y: tf.mapY(pt.y),
+          p: pt.p
+        }))
+      );
+      fittedMap.set(char, { raw: entry.strokes, fitted: fittedStrokes });
+    }
+
+    for (const { char, entry } of entries) {
       const entryPen = typeof entry.penWidth === 'number' && Number.isFinite(entry.penWidth)
         ? clamp(entry.penWidth, 2, 14)
         : defaultPenWidth;
       penWidthSum += entryPen;
       penWidthCount++;
 
-      for (const stroke of strokes) {
+      for (const stroke of entry.strokes) {
         if (!Array.isArray(stroke) || stroke.length === 0) continue;
         for (const pt of stroke) {
           const p = typeof pt.p === 'number' && Number.isFinite(pt.p) ? clamp(pt.p, 0.1, 1) : 0.5;
           pressureSum += p;
           pressureCount++;
         }
+      }
+    }
 
-        // 1. Slant via monotonic-y runs on non-trivial strokes
+    for (const { char, entry } of geomEntries) {
+      const strokes = (fittedMap.get(char) && fittedMap.get(char).fitted) || entry.strokes;
+      const b = computeGlyphBounds(strokes);
+      const rawB = computeGlyphBounds(entry.strokes);
+      const rawH = Math.max(0, rawB.maxY - rawB.minY);
+      const h = Math.max(0, b.maxY - b.minY);
+      const isPunct = PUNCT_SET.has(char);
+      const cjk = isCJKChar(char);
+
+      for (const stroke of strokes) {
+        if (!Array.isArray(stroke) || stroke.length === 0) continue;
+
+        // 1. Slant via monotonic-y runs on non-trivial strokes (using fitted coordinates)
         if (computeStrokeLength(stroke) >= 0.08) {
           const runs = splitMonotonicYRuns(stroke);
           for (const run of runs) {
@@ -535,7 +815,7 @@
           }
         }
 
-        // 6. Curvature / turning angles along stroke triples
+        // 6. Curvature / turning angles along stroke triples (using fitted coordinates)
         for (let i = 1; i < stroke.length - 1; i++) {
           const p0 = stroke[i - 1];
           const p1 = stroke[i];
@@ -555,11 +835,11 @@
       }
 
       if (!isPunct && h >= 0.10) {
-        let expectedH = 0.34;
+        let expectedH = 0.44;
         if (UPPER.includes(char) || DIGITS.includes(char) || cjk || ASCENDER_LOWER.has(char)) {
-          expectedH = 0.56;
+          expectedH = 0.68;
         } else if (DESCENDER_LOWER.has(char)) {
-          expectedH = 0.48;
+          expectedH = 0.62;
         }
         actualHSum += h;
         actualHCount++;
@@ -575,8 +855,8 @@
         xCount++;
       }
 
-      if (!isPunct && !DESCENDER_LOWER.has(char)) {
-        baseOffsets.push(b.maxY - 0.78);
+      if (!isPunct && !DESCENDER_LOWER.has(char) && rawH >= 0.25) {
+        baseOffsets.push(rawB.maxY - 0.78);
       }
     }
 
@@ -585,15 +865,16 @@
 
     // De-shear horizontal width by detected slant so slanted glyphs aren't misread as wide
     const tanSlant = Math.tan((slantDeg * Math.PI) / 180);
-    for (const { char, entry } of entries) {
+    for (const { char, entry } of geomEntries) {
       const isPunct = PUNCT_SET.has(char);
       if (isPunct || NARROW_CHARS.has(char)) continue;
-      const b = computeGlyphBounds(entry.strokes);
+      const strokes = (fittedMap.get(char) && fittedMap.get(char).fitted) || entry.strokes;
+      const b = computeGlyphBounds(strokes);
       const h = Math.max(0, b.maxY - b.minY);
       if (h < 0.12) continue;
       let minDX = Infinity;
       let maxDX = -Infinity;
-      for (const stroke of entry.strokes) {
+      for (const stroke of strokes) {
         for (const pt of stroke) {
           const dx = pt.x - (0.78 - pt.y) * tanSlant;
           if (dx < minDX) minDX = dx;
@@ -622,26 +903,26 @@
 
     const meanPressure = pressureCount > 0 ? pressureSum / pressureCount : 0.55;
     const avgPenWidth = penWidthCount > 0 ? penWidthSum / penWidthCount : defaultPenWidth;
-    const meanGlyphHeight = actualHCount > 0 ? actualHSum / actualHCount : 0.45;
-    const heightScale = heightRatioCount > 0 ? clamp(heightRatioSum / heightRatioCount, 0.65, 1.45) : 1.0;
+    const meanGlyphHeight = actualHCount > 0 ? actualHSum / actualHCount : 0.58;
+    const heightScale = heightRatioCount > 0 ? clamp(heightRatioSum / heightRatioCount, 0.92, 1.08) : 1.0;
 
     const normStrokeW = (avgPenWidth / 340) * (0.52 + 0.88 * meanPressure);
     const strokeWidthRatio = round4(normStrokeW / Math.max(0.18, meanGlyphHeight));
     const thicknessFactor = Math.round(
-      clamp(((avgPenWidth / 5) * (0.52 + 0.88 * meanPressure)) / Math.pow(heightScale, 0.35), 0.55, 1.95) * 100
+      clamp((avgPenWidth / 5) * (0.52 + 0.88 * meanPressure), 0.55, 1.95) * 100
     ) / 100;
 
     const widthHeightRatio = Math.round((whCount > 0 ? rawWHSum / whCount : 0.75) * 100) / 100;
     const scaleX = Math.round(clamp(relWCount > 0 ? relWSum / relWCount : 1.0, 0.72, 1.32) * 100) / 100;
-    const scaleY = Math.round(clamp(heightScale, 0.78, 1.25) * 100) / 100;
+    const scaleY = Math.round(clamp(heightScale, 0.92, 1.08) * 100) / 100;
 
     const capH = capCount > 0 ? capHSum / capCount : 0;
     const xH = xCount > 0 ? xHSum / xCount : 0;
     const capToXRatio = capCount > 0 && xCount > 0
       ? Math.round(clamp(capH / Math.max(0.12, xH), 1.1, 2.4) * 100) / 100
-      : 1.65;
-    const upperScaleY = Math.round(clamp(capCount > 0 ? capH / 0.56 : scaleY, 0.78, 1.25) * 100) / 100;
-    const lowerScaleY = Math.round(clamp(xCount > 0 ? xH / 0.34 : scaleY, 0.78, 1.25) * 100) / 100;
+      : 1.56;
+    const upperScaleY = Math.round(clamp(capCount > 0 ? capH / 0.68 : scaleY, 0.92, 1.08) * 100) / 100;
+    const lowerScaleY = Math.round(clamp(xCount > 0 ? xH / 0.435 : scaleY, 0.92, 1.08) * 100) / 100;
 
     let meanBaseOffset = 0;
     let baselineStd = 0;
@@ -650,7 +931,7 @@
       const variance = baseOffsets.reduce((acc, v) => acc + (v - meanBaseOffset) * (v - meanBaseOffset), 0) / baseOffsets.length;
       baselineStd = Math.sqrt(variance);
     }
-    const baselineOffset = round4(clamp(meanBaseOffset, -0.12, 0.12));
+    const baselineOffset = round4(clamp(meanBaseOffset, -0.04, 0.04));
 
     const curvature = Math.round((angleCount > 0 ? angleSum / angleCount : 0.28) * 1000) / 1000;
     const rotationJitterDeg = Math.round(clamp(0.75 + curvature * 2.2 + baselineStd * 16, 0.6, 3.8) * 100) / 100;
@@ -726,6 +1007,9 @@
     getCategoryLabel,
     getAllChars,
     computeGlyphBounds,
+    computeGlyphMetrics,
+    isTruncatedGlyph,
+    computeFitTransform,
     computeStyleProfile,
     drawStrokesCanvas,
     strokesToSvgHtml
