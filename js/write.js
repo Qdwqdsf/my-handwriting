@@ -24,6 +24,7 @@
   let elCharDisplay = null;
   let elPosition = null;
   let elDoneBadge = null;
+  let elFontPill = null;
   let elCategory = null;
   let elDeleteCustom = null;
   let elRemoveGlyph = null;
@@ -48,6 +49,7 @@
     elCharDisplay = document.getElementById('write-char-display');
     elPosition = document.getElementById('write-position');
     elDoneBadge = document.getElementById('write-done-badge');
+    elFontPill = document.getElementById('write-font-pill');
     elCategory = document.getElementById('write-category-label');
     elDeleteCustom = document.getElementById('btn-delete-custom-char');
     elRemoveGlyph = document.getElementById('btn-remove-glyph');
@@ -65,7 +67,7 @@
     elModeHint = document.getElementById('write-mode-hint');
 
     document.getElementById('btn-write-back').addEventListener('click', () => {
-      appCtx.openTab(returnTab || 'grid');
+      appCtx.openView(returnTab || 'grid');
     });
 
     elUndo.addEventListener('click', undo);
@@ -121,6 +123,8 @@
 
     const penOnly = Boolean(s.penOnly);
     if (elPenOnlyToggle) elPenOnlyToggle.checked = penOnly;
+    const settingsPenToggle = document.getElementById('settings-toggle-pen-only');
+    if (settingsPenToggle) settingsPenToggle.checked = penOnly;
     if (elModeHint) {
       elModeHint.textContent = penOnly
         ? '✏️ 只接受 Apple Pencil，手掌掂到唔會畫'
@@ -169,6 +173,10 @@
     elCharDisplay.textContent = currentChar;
     elPosition.textContent = `${idx >= 0 ? idx + 1 : 1} / ${all.length}`;
     elCategory.textContent = Store.getCategoryLabel(currentChar);
+    if (elFontPill) {
+      const af = Store.getActiveFont(appCtx.state);
+      elFontPill.textContent = af ? af.name : '我嘅字型 1';
+    }
 
     if (isSaved) {
       elDoneBadge.textContent = '已寫';
@@ -446,7 +454,7 @@
       danger: true,
       onConfirm: () => {
         appCtx.deleteCustomChar(target);
-        appCtx.openTab(returnTab || 'grid');
+        appCtx.openView(returnTab || 'grid');
       }
     });
   }
