@@ -179,13 +179,17 @@
     for (const ch of filtered) {
       const entry = state.glyphs[ch];
       const isDone = Boolean(entry);
+      const isTruncated = isDone && Store.isTruncatedGlyph(entry.strokes);
       const isCustom = !Store.BASE_SET.has(ch);
 
       const cell = document.createElement('button');
       cell.type = 'button';
-      cell.className = `glyph-cell${isDone ? ' is-done' : ''}`;
+      cell.className = `glyph-cell${isDone ? ' is-done' : ''}${isTruncated ? ' is-truncated' : ''}`;
       cell.dataset.char = ch;
-      cell.setAttribute('aria-label', `${ch}（${isDone ? '已寫' : '未寫'}）`);
+      cell.setAttribute(
+        'aria-label',
+        isTruncated ? `${ch}（太細，點擊重寫）` : `${ch}（${isDone ? '已寫' : '未寫'}）`
+      );
 
       if (isCustom) {
         const tag = document.createElement('span');
@@ -196,16 +200,28 @@
 
       if (isDone) {
         const svgWrap = document.createElement('div');
-        svgWrap.innerHTML = Store.strokesToSvgHtml(entry.strokes, inkColor);
+        svgWrap.innerHTML = Store.strokesToSvgHtml(entry.strokes, inkColor, {
+          char: ch,
+          penWidth: entry.penWidth || state.settings.penWidth,
+          fit: true
+        });
         if (svgWrap.firstElementChild) {
           cell.appendChild(svgWrap.firstElementChild);
         }
 
-        const tick = document.createElement('span');
-        tick.className = 'glyph-cell-tick';
-        tick.textContent = '✓';
-        tick.setAttribute('aria-hidden', 'true');
-        cell.appendChild(tick);
+        if (isTruncated) {
+          const badge = document.createElement('span');
+          badge.className = 'glyph-cell-rewrite-badge';
+          badge.textContent = '太細·重寫';
+          badge.title = '筆劃太細，點擊重寫';
+          cell.appendChild(badge);
+        } else {
+          const tick = document.createElement('span');
+          tick.className = 'glyph-cell-tick';
+          tick.textContent = '✓';
+          tick.setAttribute('aria-hidden', 'true');
+          cell.appendChild(tick);
+        }
       } else {
         const guide = document.createElement('span');
         guide.className = 'glyph-cell-guide';
@@ -342,7 +358,7 @@
   function exportJSON() {
     const payload = {
       app: '我嘅字跡',
-      version: '2.0',
+      version: '3.0',
       exportedAt: new Date().toISOString(),
       glyphs: state.glyphs,
       customChars: state.customChars,
@@ -483,11 +499,28 @@
   }
 
   function registerServiceWorker() {
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch(() => {});
-      });
-    }
+    if (!('serviceWorker' in navigator)) return;
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let swReloading = false;
+
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || swReloading) return;
+      try {
+        const lastReload = Number(sessionStorage.getItem('hw_sw_reload_ts') || '0');
+        if (Date.now() - lastReload < 10000) return;
+        sessionStorage.setItem('hw_sw_reload_ts', String(Date.now()));
+      } catch (_) {
+        // Ignore sessionStorage restrictions
+      }
+      swReloading = true;
+      window.location.reload();
+    });
+
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+        .then((reg) => reg.update().catch(() => {}))
+        .catch(() => {});
+    });
   }
 
   function setupDebugHook() {
@@ -544,6 +577,12 @@
       },
       openWrite(char) {
         openWrite(char, activeTab);
+      },
+      isTruncatedGlyph(strokes) {
+        return Store.isTruncatedGlyph(strokes);
+      },
+      computeFitTransform(strokes, char, boxX, boxY, boxW, boxH, opts) {
+        return Store.computeFitTransform(strokes, char, boxX, boxY, boxW, boxH, opts);
       }
     };
   }
