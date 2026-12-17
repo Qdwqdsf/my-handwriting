@@ -36,6 +36,8 @@
   let elPenSlider = null;
   let elPenValue = null;
   let elPenDot = null;
+  let elPenOnlyToggle = null;
+  let elModeHint = null;
 
   function init(context) {
     appCtx = context;
@@ -59,6 +61,8 @@
     elPenSlider = document.getElementById('pen-width-slider');
     elPenValue = document.getElementById('pen-width-value');
     elPenDot = document.getElementById('pen-width-dot');
+    elPenOnlyToggle = document.getElementById('toggle-pen-only');
+    elModeHint = document.getElementById('write-mode-hint');
 
     document.getElementById('btn-write-back').addEventListener('click', () => {
       appCtx.openTab(returnTab || 'grid');
@@ -73,9 +77,13 @@
     elRemoveGlyph.addEventListener('click', handleRemoveGlyph);
     elDeleteCustom.addEventListener('click', handleDeleteCustom);
 
-    const penWidth = appCtx.state.settings.penWidth || 5;
-    elPenSlider.value = String(penWidth);
-    updatePenPreview(penWidth);
+    syncControlsFromSettings();
+
+    elPenOnlyToggle.addEventListener('change', () => {
+      appCtx.state.settings.penOnly = elPenOnlyToggle.checked;
+      Store.saveState(appCtx.state);
+      syncControlsFromSettings();
+    });
 
     elPenSlider.addEventListener('input', () => {
       const val = parseFloat(elPenSlider.value) || 5;
@@ -101,6 +109,23 @@
     document.addEventListener('keydown', onKeyDown);
   }
 
+  function syncControlsFromSettings() {
+    if (!appCtx) return;
+    const s = appCtx.state.settings;
+    const penWidth = s.penWidth || 5;
+    if (elPenSlider) elPenSlider.value = String(penWidth);
+    updatePenPreview(penWidth);
+
+    const penOnly = Boolean(s.penOnly);
+    if (elPenOnlyToggle) elPenOnlyToggle.checked = penOnly;
+    if (elModeHint) {
+      elModeHint.textContent = penOnly
+        ? '✏️ 只接受 Apple Pencil，手掌掂到唔會畫'
+        : '👆 手指/滑鼠都寫得';
+      elModeHint.classList.toggle('is-pen-only', penOnly);
+    }
+  }
+
   function updatePenPreview(val) {
     elPenValue.textContent = String(val);
     const dotSize = Math.max(4, Math.min(20, val * 1.6));
@@ -124,6 +149,7 @@
     activeStroke = null;
     activePointerId = null;
 
+    syncControlsFromSettings();
     syncHeader();
     resizeCanvas();
   }
@@ -258,8 +284,23 @@
   }
 
   function onPointerDown(e) {
-    if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+    // Ignore secondary simultaneous pointers while a stroke is active
     if (activePointerId !== null) return;
+
+    // Auto-enable penOnly the first time a pen pointer is detected
+    if (e.pointerType === 'pen' && !appCtx.state.settings.penDetected) {
+      appCtx.state.settings.penDetected = true;
+      appCtx.state.settings.penOnly = true;
+      Store.saveState(appCtx.state);
+      syncControlsFromSettings();
+    }
+
+    if (appCtx.state.settings.penOnly && e.pointerType !== 'pen') {
+      if (e.pointerType === 'touch') e.preventDefault();
+      return;
+    }
+
+    if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
     e.preventDefault();
 
     activePointerId = e.pointerId;
@@ -286,7 +327,7 @@
   }
 
   function finishStroke(e) {
-    if (activePointerId === null || (e && e.pointerId !== activePointerId)) return;
+    if (activePointerId === null || !e || e.pointerId !== activePointerId) return;
     if (activeStroke && activeStroke.length > 0) {
       strokes.push(activeStroke);
     }
@@ -340,7 +381,8 @@
 
     appCtx.state.glyphs[currentChar] = {
       strokes: normalized,
-      updatedAt: Date.now()
+      updatedAt: Date.now(),
+      penWidth: appCtx.state.settings.penWidth || 5
     };
 
     const res = Store.saveState(appCtx.state);
@@ -410,6 +452,9 @@
     init,
     open,
     resizeCanvas,
+    syncControlsFromSettings,
+    clearCanvas,
+    getStrokes: () => strokes.map((s) => s.map((pt) => ({ ...pt }))),
     getCurrentChar: () => currentChar
   };
 })();
