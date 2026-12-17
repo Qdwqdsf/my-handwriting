@@ -1,0 +1,25 @@
+{
+  "name": "我嘅字跡",
+  "short_name": "我嘅字跡",
+  "description": "手寫字體工房 — 寫低你嘅專屬字跡，即時轉換成親筆手寫筆記",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#FAF5EA",
+  "theme_color": "#FAF5EA",
+  "lang": "zh-Hant-HK",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
