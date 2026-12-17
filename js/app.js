@@ -251,12 +251,41 @@
     UI.toast(`已刪除自訂字「${char}」`);
   }
 
+  function renderSettingsStyleProfile() {
+    const container = document.getElementById('settings-style-profile');
+    if (!container) return;
+    container.innerHTML = '';
+
+    const profile = Store.computeStyleProfile(state.glyphs, { penWidth: state.settings.penWidth });
+    const row = document.createElement('div');
+    row.className = 'style-chip-row';
+
+    for (const line of profile.summaryLines) {
+      const chip = document.createElement('span');
+      chip.className = `style-chip${profile.ready ? '' : ' is-pending'}`;
+      chip.textContent = line;
+      row.appendChild(chip);
+    }
+    container.appendChild(row);
+
+    const note = document.createElement('p');
+    note.className = 'style-metrics-note';
+    if (!profile.ready) {
+      note.textContent = `目前已寫 ${profile.glyphCount} / 3 字。寫滿 3 個字元就會自動計算傾斜度、筆畫粗幼同比例。`;
+    } else {
+      note.textContent = `傾斜 ${profile.slantDeg}° · 粗幼 ${profile.thicknessFactor}x · 字寬 ${profile.scaleX}x · 大小楷比 ${profile.capToXRatio}`;
+    }
+    container.appendChild(note);
+  }
+
   function renderSettings() {
     const glyphCount = Object.keys(state.glyphs).length;
     const jsonSize = JSON.stringify(state).length;
     const kb = (jsonSize / 1024).toFixed(1);
     document.getElementById('settings-storage-stats').textContent =
       `已儲存 ${glyphCount} 個字跡、${state.customChars.length} 個自訂字元（約 ${kb} KB）。所有資料均儲存在你嘅裝置本地瀏覽器內。`;
+
+    renderSettingsStyleProfile();
 
     const listEl = document.getElementById('settings-custom-list');
     listEl.innerHTML = '';
@@ -313,7 +342,7 @@
   function exportJSON() {
     const payload = {
       app: '我嘅字跡',
-      version: '1.0',
+      version: '2.0',
       exportedAt: new Date().toISOString(),
       glyphs: state.glyphs,
       customChars: state.customChars,
@@ -384,6 +413,7 @@
       }
     }
     Store.saveState(state);
+    Write.syncControlsFromSettings();
     Notes.syncControlsFromSettings();
     renderSettings();
     UI.toast(`成功匯入 ${Object.keys(data.glyphs).length} 個字跡`);
@@ -439,6 +469,7 @@
             settings: { ...Store.DEFAULT_SETTINGS }
           };
           Store.saveState(state);
+          Write.syncControlsFromSettings();
           Notes.syncControlsFromSettings();
           renderSettings();
           UI.toast('已重置所有字跡資料');
@@ -464,7 +495,7 @@
     if (params.get('debug') !== '1') return;
 
     window.__hw = {
-      setGlyph(char, strokes) {
+      setGlyph(char, strokes, penWidth) {
         if (typeof char !== 'string' || !char) return false;
         const ch = Array.from(char)[0];
         const clean = Store.normalizeStrokes(strokes);
@@ -472,13 +503,32 @@
         if (!Store.BASE_SET.has(ch) && !state.customChars.includes(ch)) {
           state.customChars.push(ch);
         }
-        state.glyphs[ch] = { strokes: clean, updatedAt: Date.now() };
+        const entry = { strokes: clean, updatedAt: Date.now() };
+        if (typeof penWidth === 'number' && Number.isFinite(penWidth)) {
+          entry.penWidth = Math.max(2, Math.min(14, penWidth));
+        }
+        state.glyphs[ch] = entry;
         Store.saveState(state);
         onDataChanged();
         return true;
       },
       getState() {
         return JSON.parse(JSON.stringify(state));
+      },
+      computeStyleProfile(glyphs, opts) {
+        return Store.computeStyleProfile(
+          glyphs || state.glyphs,
+          opts || { penWidth: state.settings.penWidth }
+        );
+      },
+      getWriteStrokes() {
+        return Write.getStrokes();
+      },
+      clearWriteCanvas() {
+        Write.clearCanvas();
+      },
+      getNotesInfo() {
+        return Notes.getLastRenderInfo();
       },
       renderNotes(customText) {
         if (typeof customText === 'string') {
