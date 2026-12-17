@@ -1,4 +1,4 @@
-const CACHE_NAME = 'my-handwriting-v1';
+const CACHE_NAME = 'my-handwriting-v2';
 const APP_SHELL = [
   './',
   './index.html',
