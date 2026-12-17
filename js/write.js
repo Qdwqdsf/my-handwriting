@@ -94,6 +94,9 @@
     });
 
     // Pointer Events only (supports Apple Pencil, touch, mouse)
+    canvas.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+    }, { passive: false });
     canvas.addEventListener('pointerdown', onPointerDown);
     canvas.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerup', onPointerUp);
@@ -152,6 +155,9 @@
     syncControlsFromSettings();
     syncHeader();
     resizeCanvas();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => resizeCanvas());
+    }
   }
 
   function syncHeader() {
@@ -187,14 +193,15 @@
 
   function resizeCanvas() {
     if (!wrapEl || !canvas) return;
-    const rect = wrapEl.getBoundingClientRect();
-    const cssSize = Math.max(220, Math.round(rect.width || 400));
+    const canvasRect = canvas.getBoundingClientRect();
+    const rawW = canvasRect.width >= 10 ? canvasRect.width : (wrapEl.clientWidth || 400);
+    const cssSize = Math.max(220, Math.round(rawW));
     canvasCssSize = cssSize;
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
 
     canvas.width = Math.round(cssSize * dpr);
     canvas.height = Math.round(cssSize * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setTransform(canvas.width / cssSize, 0, 0, canvas.height / cssSize, 0, 0);
     redraw();
   }
 
@@ -317,17 +324,32 @@
   function onPointerMove(e) {
     if (activePointerId === null || e.pointerId !== activePointerId || !activeStroke) return;
     e.preventDefault();
-    const pt = getPointFromEvent(e);
-    const prev = activeStroke[activeStroke.length - 1];
-    const dx = pt.x - prev.x;
-    const dy = pt.y - prev.y;
-    if (dx * dx + dy * dy < 0.000015) return;
-    activeStroke.push(pt);
-    redraw();
+    const coalesced = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : null;
+    const events = coalesced && coalesced.length > 0 ? coalesced : [e];
+    let added = false;
+    for (const ev of events) {
+      const pt = getPointFromEvent(ev);
+      const prev = activeStroke[activeStroke.length - 1];
+      const dx = pt.x - prev.x;
+      const dy = pt.y - prev.y;
+      if (dx * dx + dy * dy < 0.000004) continue;
+      activeStroke.push(pt);
+      added = true;
+    }
+    if (added) redraw();
   }
 
-  function finishStroke(e) {
+  function finishStroke(e, isCancel) {
     if (activePointerId === null || !e || e.pointerId !== activePointerId) return;
+    if (!isCancel && activeStroke && activeStroke.length > 0 && typeof e.clientX === 'number') {
+      const pt = getPointFromEvent(e);
+      const prev = activeStroke[activeStroke.length - 1];
+      const dx = pt.x - prev.x;
+      const dy = pt.y - prev.y;
+      if (dx * dx + dy * dy >= 0.000001) {
+        activeStroke.push(pt);
+      }
+    }
     if (activeStroke && activeStroke.length > 0) {
       strokes.push(activeStroke);
     }
@@ -343,11 +365,11 @@
   }
 
   function onPointerUp(e) {
-    finishStroke(e);
+    finishStroke(e, false);
   }
 
   function onPointerCancel(e) {
-    finishStroke(e);
+    finishStroke(e, true);
   }
 
   function undo() {
