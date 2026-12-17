@@ -10,8 +10,9 @@
   - 基本字元表同類別判斷（大楷、細楷、數字、符號、自訂）。
   - `localStorage` 讀寫（含 JSON parse 失敗與 `QuotaExceededError` 保護），保留舊版 v1 `my_handwriting_v1` 相容性並附加 v2 設定欄位。
   - 共用筆劃繪圖（二次貝茲中點平滑曲線 + 壓感筆觸粗細）及 SVG 縮圖生成。
+  - v3 `computeGlyphMetrics`、`isTruncatedGlyph` 及 `computeFitTransform`：為字帖 SVG 與筆記 Canvas 提供等比例置中／對齊基線嘅邊界框自適應縮放（`opts.fit` 預設關閉以維持書寫畫板 1:1 還原；於字帖、筆記預覽及 2x PNG 匯出啟用），並識別過細／截斷字跡（`maxDim < 0.10 && pathLength < 0.30`）。
   - JSON 匯入資料驗證。
-  - v2 `computeStyleProfile(glyphs, options)`：根據已寫筆劃計算 6 項風格參數（傾斜角度 `slantDeg` ±25°、筆畫粗幼比 `strokeWidthRatio`/`thicknessFactor`、寬高比 `widthHeightRatio`/`scaleX`/`scaleY`、大小楷高度比 `capToXRatio`、基線偏移 `baselineOffset`、筆劃曲率與抖動 `curvature`/`rotationJitterDeg`/`baselineJitterPx`）並產生人類可讀摘要（如「向右斜 16°」「筆畫偏粗」「字形偏窄」；未滿 3 字顯示「寫多幾隻字，推測會更準」）。
+  - v2 `computeStyleProfile(glyphs, options)`（v3 改用 fitted 座標分析，修正細字未能參與風格推測問題）：根據已寫筆劃計算 6 項風格參數（傾斜角度 `slantDeg` ±25°、筆畫粗幼比 `strokeWidthRatio`/`thicknessFactor`、寬高比 `widthHeightRatio`/`scaleX`/`scaleY`、大小楷高度比 `capToXRatio`、基線偏移 `baselineOffset`、筆劃曲率與抖動 `curvature`/`rotationJitterDeg`/`baselineJitterPx`）並產生人類可讀摘要。
 - `js/write.js`:
   - 全高解析度書寫畫板，含「大楷高 / 細楷高 / 基線」參考線同淡色底字。
   - 純 Pointer Events（支援 Apple Pencil `pressure` 壓感、觸控防捲動 `touch-action: none`、`setPointerCapture`），同時相容合成 `PointerEvent` 測試。
@@ -27,7 +28,7 @@
   - 視圖與分頁控制、字帖篩選與新增自訂字、設定頁「字跡風格分析」卡片、JSON 備份還原（合併 / 取代）及重置。
   - 測試用 `?debug=1` 專屬 hook（`window.__hw`），一般正式瀏覽唔會暴露。
 - `manifest.webmanifest` + `sw.js`:
-  - Cache-first App Shell 離線快取（v2 已更新為 `my-handwriting-v2`），搭配 `icon-192.png`、`icon-512.png`、`apple-touch-icon.png`。
+  - v3 更新為 `my-handwriting-v3`，HTML/JS/CSS 改用 Network-first（離線 fallback 至 cache），圖示與 manifest 用 Cache-first，並加入 `skipWaiting()`、`clients.claim()` 及頁面載入 `registration.update()` + `controllerchange` 防迴圈自動重整。搭配 `icon-192.png`、`icon-512.png`、`apple-touch-icon.png`。
 
 ## 資料儲存鍵與格式 (Storage Schema)
 `localStorage` key: `my_handwriting_v1`
@@ -66,10 +67,22 @@
 
 ## 進度與驗證 (Progress)
 - 已完成全部應用程式檔案、PWA 設定（`manifest.webmanifest` + `sw.js`）及圖示產生。
-- 已透過 Playwright + Headless Chromium 於 `1180x820`、`820x1180`、`390x844` 三種螢幕尺寸通過全部 v1（10 項）及 v2（7 大項）自動化測試（0 console errors / 0 page errors）：
-  - SW 快取版本已更新為 `my-handwriting-v2`。
-  - v1 舊版 `my_handwriting_v1` 資料（3 字跡 + 6 設定）重載後完整保留，並自動補全 v2 預設設定。
-  - Palm rejection 測試通過：未偵測 `pen` 前 `touch`/`mouse` 可書寫；首次 `pen` 自動啟用 `penOnly`；啟用後 `touch`/`mouse` 與同時出現嘅次要指標均被忽略；關閉開關後恢復 `touch` 書寫。
-  - Style inference 誠實測試通過：右斜粗窄字跡（`slant=16.2°`, `thickness=1.95x`, `scaleX=0.81x`）與端正幼闊字跡（`slant=-3°`, `thickness=0.55x`, `scaleX=1.23x`）差異明顯。
-  - 筆記混合渲染（親筆 49 字 / 推測 100 字，含中文）與 2x PNG 匯出（`1800x1128`, `245554 bytes`）通過驗證。
-  - 已完成並目視檢查 v2 截圖：`screenshot-write-v2.png`、`screenshot-notes-v2.png`（連同 v1 截圖 `screenshot-grid.png`、`screenshot-write.png`、`screenshot-notes.png`、`screenshot-phone.png`）。
+- **v3.0 緊急修復（2026-12-17）**：
+  - **問題根因**：
+    1. 字帖 SVG (`strokesToSvgHtml`) 與筆記 Canvas (`drawStrokesCanvas`、`getCharAdvance`) 直接映射原始 `0..1` 標準化座標，令寫喺畫板角落或只佔畫板 ~15% 面積嘅字跡縮成微粒。
+    2. `sw.js` 對 HTML/JS/CSS 全部採用 Cache-first 且無自動更新檢查，令 iPad 裝置長期停留在舊版 v1 快取（冇 v2 手掌防誤觸同風格推測）。
+    3. `write.js` `resizeCanvas()` 量度包含 2px 邊框嘅外框寬度而非 `<canvas>` 自身尺寸，且未整合 `getCoalescedEvents()` 與 `pointerup` 尾點補全。
+    4. `computeStyleProfile` 採用原始座標門檻，跳過細字或誤算高度比例。
+  - **修復內容**：
+    1. `js/store.js` 新增 `computeGlyphMetrics`、`isTruncatedGlyph`、`computeFitTransform`，按字元類別（大楷／數字／升部／降部／x 高／標點／中文）等比例縮放至目標字框並對齊基線，限制最大放大倍率（`MAX_UPSCALE = 6.5`）及比例微調筆觸粗細；書寫畫板保持 `opts.fit = false` 1:1 顯示。
+    2. `js/notes.js` 更新 `getCharAdvance` 及 `renderNotesToCanvas` 啟用 `fit: true`（包含 2x PNG 匯出），令手寫字跡同未寫／推測字體大小一致。
+    3. `js/write.js` 改用 `canvas.getBoundingClientRect()` 對齊 CSS 與 DPR 緩衝區，加入 `getCoalescedEvents()`、`pointerup` 尾點擷取及 `touchstart` 防 iOS 選取／長按選單。
+    4. `js/app.js`、`index.html`、`css/style.css` 保留現有 `my_handwriting_v1` 字跡，對過細／截斷筆劃顯示「太細·重寫」提示徽章（一按重寫），於頁尾及設定頁顯示 `v3.0`。
+    5. `sw.js` 升至 `my-handwriting-v3` 並改為 HTML/JS/CSS Network-first，加入 `registration.update()` 與 `controllerchange` 安全重載。
+  - **v3.0 像素實測與驗證（Playwright + Headless Chromium，0 console errors / 0 page errors）**：
+    - iPad `1180x820` DPR=2（模擬僅佔畫板 15%、偏離中心書寫嘅 `A B C D`）：
+      - 字帖格仔墨水高度佔格仔比例：`A=63.3%`、`B=62.9%`、`C=61.0%`、`D=62.4%`、正常 `E=62.4%`（全部達標 >= 40%，無過度放大變形）。
+      - 筆記 Canvas（`fontSize=28`）：`A=25px (89.3%)`、`B=25px (89.3%)`、`C=23.5px (83.9%)`、`D=24.5px (87.5%)`、正常 `E=24.5px (87.5%)`，與「你好」（`24.5~25.5px`）大小及基線一致。
+      - 截斷點字跡 `'F'` 顯示「太細·重寫」徽章且點擊可直達書寫頁；舊版 v1/v2 `localStorage` 載入完整並自動救回細字；2x PNG 匯出（`1800x1128`, `98449 bytes`）、防手掌誤觸、風格推測及離線 SW 快取全部通過。
+    - 手機 `390x844` DPR=2：零橫向捲動，細字 `A` 佔格仔高度 `60.7%`。
+    - 目視檢查截圖 `screenshot-grid-v3.png` 及 `screenshot-notes-v3.png` 確認清晰可讀。
