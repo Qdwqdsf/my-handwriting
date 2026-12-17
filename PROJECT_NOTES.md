@@ -8,22 +8,26 @@
 - `css/style.css`: 溫暖筆記本紙張美學（奶油紙底、橫線背景、ink-blue 重點色、>= 44px 觸控目標），針對 `1180x820`（iPad 橫向）、`820x1180`（iPad 直向）同 `390x844`（手機）排版零橫向捲動。
 - `js/store.js`:
   - 基本字元表同類別判斷（大楷、細楷、數字、符號、自訂）。
-  - `localStorage` 讀寫（含 JSON parse 失敗與 `QuotaExceededError` 保護）。
+  - `localStorage` 讀寫（含 JSON parse 失敗與 `QuotaExceededError` 保護），保留舊版 v1 `my_handwriting_v1` 相容性並附加 v2 設定欄位。
   - 共用筆劃繪圖（二次貝茲中點平滑曲線 + 壓感筆觸粗細）及 SVG 縮圖生成。
   - JSON 匯入資料驗證。
+  - v2 `computeStyleProfile(glyphs, options)`：根據已寫筆劃計算 6 項風格參數（傾斜角度 `slantDeg` ±25°、筆畫粗幼比 `strokeWidthRatio`/`thicknessFactor`、寬高比 `widthHeightRatio`/`scaleX`/`scaleY`、大小楷高度比 `capToXRatio`、基線偏移 `baselineOffset`、筆劃曲率與抖動 `curvature`/`rotationJitterDeg`/`baselineJitterPx`）並產生人類可讀摘要（如「向右斜 16°」「筆畫偏粗」「字形偏窄」；未滿 3 字顯示「寫多幾隻字，推測會更準」）。
 - `js/write.js`:
   - 全高解析度書寫畫板，含「大楷高 / 細楷高 / 基線」參考線同淡色底字。
-  - 純 Pointer Events（支援 Apple Pencil `pressure` 壓感、觸控防捲動 `touch-action: none`），同時相容合成 `PointerEvent` 測試。
+  - 純 Pointer Events（支援 Apple Pencil `pressure` 壓感、觸控防捲動 `touch-action: none`、`setPointerCapture`），同時相容合成 `PointerEvent` 測試。
+  - v2 防手掌誤觸（Palm Rejection）：「只用 Apple Pencil 書寫」開關（`settings.penOnly`），首次偵測到 `pen` 指標時自動啟用並持久化 `penDetected`，未偵測前允許手指/滑鼠；啟用後忽略 `touch`/`mouse` 繪畫及多點觸控干擾（追蹤 `activePointerId`），並顯示目前書寫模式提示（`✏️ 只接受 Apple Pencil，手掌掂到唔會畫` / `👆 手指/滑鼠都寫得`）。
   - 支援復原、清除、筆粗調整、上下一個字切換、儲存並下一個、移除字跡、刪除自訂字及鍵盤快捷鍵（← / → / Ctrl+Z）。
 - `js/notes.js`:
   - 內置腎臟科學英文範例筆記，支援按字詞換行（Word Wrap）、空格推進與換行保留。
-  - 已寫字元使用儲存筆劃繪製並加入以字元索引為種子嘅決定性隨機基線抖動（±1.5px）與旋轉（±1.2°）；未寫字元以 Google Fonts `Caveat`（離線時 fallback `cursive`）淡色顯示。
-  - 支援橫線 / 方格 / 空白紙張、紅邊線開關、墨水顏色（黑 / 藍 / 紅）、字體大小與行距調整，以及 2x 離線 Canvas PNG 匯出。
+  - 已寫字元使用儲存筆劃繪製並加入以字元索引為種子嘅決定性隨機基線抖動（±1.5px）與旋轉（±1.2°）。
+  - v2 推測字跡（「推測字跡」開關 `settings.inferStyle` 預設開啟）：未寫字元（含中文）使用推測風格變形（`skewX` 傾斜、`scaleX`/`scaleY` 比例、粗細補筆、基線偏移同隨機旋轉抖動）配合相同墨水色及不透明度繪製；關閉則還原淡色示範字體與缺字清單提示。
+  - 橫幅顯示「已寫 X 字用真字跡；未寫 Y 字根據你字跡推測」及風格摘要標籤列。
+  - 支援橫線 / 方格 / 空白紙張、紅邊線開關、墨水顏色（黑 / 藍 / 紅）、字體大小與行距調整，以及 2x 離線 Canvas PNG 匯出（完全包含推測字跡渲染）。
 - `js/app.js`:
-  - 視圖與分頁控制、字帖篩選與新增自訂字、設定頁 JSON 備份還原（合併 / 取代）及重置。
+  - 視圖與分頁控制、字帖篩選與新增自訂字、設定頁「字跡風格分析」卡片、JSON 備份還原（合併 / 取代）及重置。
   - 測試用 `?debug=1` 專屬 hook（`window.__hw`），一般正式瀏覽唔會暴露。
 - `manifest.webmanifest` + `sw.js`:
-  - Cache-first App Shell 離線快取（`my-handwriting-v1`），搭配 `icon-192.png`、`icon-512.png`、`apple-touch-icon.png`。
+  - Cache-first App Shell 離線快取（v2 已更新為 `my-handwriting-v2`），搭配 `icon-192.png`、`icon-512.png`、`apple-touch-icon.png`。
 
 ## 資料儲存鍵與格式 (Storage Schema)
 `localStorage` key: `my_handwriting_v1`
@@ -42,7 +46,10 @@
     "lineHeight": 1.85,
     "inkColor": "#1B498A",
     "paperStyle": "lined",
-    "showMargin": true
+    "showMargin": true,
+    "penOnly": false,
+    "penDetected": false,
+    "inferStyle": true
   }
 }
 ```
@@ -59,4 +66,10 @@
 
 ## 進度與驗證 (Progress)
 - 已完成全部應用程式檔案、PWA 設定（`manifest.webmanifest` + `sw.js`）及圖示產生。
-- 已透過 Playwright + Headless Chromium 於 `1180x820`、`820x1180`、`390x844` 三種螢幕尺寸通過全部 10 項自動化測試（0 console errors / 0 page errors），並完成 4 張視覺截圖（`screenshot-grid.png`、`screenshot-write.png`、`screenshot-notes.png`、`screenshot-phone.png`）檢查。
+- 已透過 Playwright + Headless Chromium 於 `1180x820`、`820x1180`、`390x844` 三種螢幕尺寸通過全部 v1（10 項）及 v2（7 大項）自動化測試（0 console errors / 0 page errors）：
+  - SW 快取版本已更新為 `my-handwriting-v2`。
+  - v1 舊版 `my_handwriting_v1` 資料（3 字跡 + 6 設定）重載後完整保留，並自動補全 v2 預設設定。
+  - Palm rejection 測試通過：未偵測 `pen` 前 `touch`/`mouse` 可書寫；首次 `pen` 自動啟用 `penOnly`；啟用後 `touch`/`mouse` 與同時出現嘅次要指標均被忽略；關閉開關後恢復 `touch` 書寫。
+  - Style inference 誠實測試通過：右斜粗窄字跡（`slant=16.2°`, `thickness=1.95x`, `scaleX=0.81x`）與端正幼闊字跡（`slant=-3°`, `thickness=0.55x`, `scaleX=1.23x`）差異明顯。
+  - 筆記混合渲染（親筆 49 字 / 推測 100 字，含中文）與 2x PNG 匯出（`1800x1128`, `245554 bytes`）通過驗證。
+  - 已完成並目視檢查 v2 截圖：`screenshot-write-v2.png`、`screenshot-notes-v2.png`（連同 v1 截圖 `screenshot-grid.png`、`screenshot-write.png`、`screenshot-notes.png`、`screenshot-phone.png`）。
